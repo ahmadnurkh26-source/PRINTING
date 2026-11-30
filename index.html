@@ -19,6 +19,11 @@
     input, select, textarea { font-size: 16px !important; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .sticky-col {
+      position: sticky;
+      left: 0;
+      z-index: 10;
+    }
   </style>
 </head>
 <body>
@@ -45,9 +50,9 @@
     const db = getFirestore(app);
 
     // Tanggal Acuan Senin Minggu Awal Rotasi: Senin, 30 November 2026
-    // Minggu 0 (30 Nov - 5 Des 2026): PAGI = GRUP A (ADITYA), SIANG = GRUP B (KHOIRUL), MALAM = GRUP C (MUKTI)
-    // Minggu 1 (7 Des - 12 Des 2026): PAGI = GRUP B (KHOIRUL), SIANG = GRUP C (MUKTI), MALAM = GRUP A (ADITYA)
-    // Minggu 2 (14 Des - 19 Des 2026): PAGI = GRUP C (MUKTI), SIANG = GRUP A (ADITYA), MALAM = GRUP B (KHOIRUL)
+    // Minggu 0: PAGI = GRUP A (ADITYA), SIANG = GRUP B (KHOIRUL), MALAM = GRUP C (MUKTI)
+    // Minggu 1: PAGI = GRUP B (KHOIRUL), SIANG = GRUP C (MUKTI), MALAM = GRUP A (ADITYA)
+    // Minggu 2: PAGI = GRUP C (MUKTI), SIANG = GRUP A (ADITYA), MALAM = GRUP B (KHOIRUL)
     const BASE_MONDAY_Y = 2026;
     const BASE_MONDAY_M = 10; // November (0-indexed)
     const BASE_MONDAY_D = 30;
@@ -61,9 +66,10 @@
     const HARI_ID = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
     const BULAN_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 
-    // Data Bawaan Karyawan Berbasis Grup (A, B, C)
+    // Data Bawaan Karyawan (Admin, QC, Koordinator, Operator)
     const DEFAULT_OPERATORS = [
       { id: "ADM-001", name: "Ahmad (PJ)", role: "Admin", group: "ALL" },
+      { id: "QC-001", name: "QC Printing", role: "QC", group: "ALL" },
       { id: "KRD-A01", name: "ADITYA", role: "Koordinator", group: "GRUP A" },
       { id: "KRD-B01", name: "KHOIRUL", role: "Koordinator", group: "GRUP B" },
       { id: "KRD-C01", name: "MUKTI", role: "Koordinator", group: "GRUP C" },
@@ -74,18 +80,27 @@
 
     // Daftar 29 Mesin Sablon (Line A: 10, Line B: 10, Line C: 9)
     const SABLON_MACHINES = [
-      ...Array.from({ length: 10 }, (_, i) => ({ id: `SBL-A${String(i + 1).padStart(2, '0')}`, name: `Line A - Mesin ${i + 1}`, line: "Line A" })),
-      ...Array.from({ length: 10 }, (_, i) => ({ id: `SBL-B${String(i + 1).padStart(2, '0')}`, name: `Line B - Mesin ${i + 1}`, line: "Line B" })),
-      ...Array.from({ length: 9 }, (_, i) => ({ id: `SBL-C${String(i + 1).padStart(2, '0')}`, name: `Line C - Mesin ${i + 1}`, line: "Line C" }))
+      ...Array.from({ length: 10 }, (_, i) => ({ id: `SBL-A${String(i + 1).padStart(2, '0')}`, shortCode: `A ${i + 1}`, name: `Line A - Mesin ${i + 1}`, line: "Line A" })),
+      ...Array.from({ length: 10 }, (_, i) => ({ id: `SBL-B${String(i + 1).padStart(2, '0')}`, shortCode: `B ${i + 1}`, name: `Line B - Mesin ${i + 1}`, line: "Line B" })),
+      ...Array.from({ length: 9 }, (_, i) => ({ id: `SBL-C${String(i + 1).padStart(2, '0')}`, shortCode: `C ${i + 1}`, name: `Line C - Mesin ${i + 1}`, line: "Line C" }))
     ];
 
     // Daftar 4 Mesin ROTARI
     const ROTARI_MACHINES = [
-      { id: "RTR-01", name: "HEAVY ALI" },
-      { id: "RTR-02", name: "SABLON KK" },
-      { id: "RTR-03", name: "AS KK" },
-      { id: "RTR-04", name: "RODA CL KECIL" }
+      { id: "RTR-01", shortCode: "RTR 1", name: "HEAVY ALI" },
+      { id: "RTR-02", shortCode: "RTR 2", name: "SABLON KK" },
+      { id: "RTR-03", shortCode: "RTR 3", name: "AS KK" },
+      { id: "RTR-04", shortCode: "RTR 4", name: "RODA CL KECIL" }
     ];
+
+    function esc(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
 
     function getLocalTodayStr() {
       const now = new Date();
@@ -95,24 +110,28 @@
       return `${y}-${m}-${d}`;
     }
 
-    // Normalisasi data operator lama (jika masih memakai field shift) ke group
+    function shiftDateStr(dateStr, deltaDays) {
+      const [y, m, d] = dateStr.split("-").map(Number);
+      const dt = new Date(y, m - 1, d + deltaDays);
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    }
+
     function normalizeOperator(op) {
       if (op.group) return op;
-      if (op.role === "Admin") return { ...op, group: "ALL" };
+      if (op.role === "Admin" || op.role === "QC") return { ...op, group: "ALL" };
       if (op.shift === "SIANG") return { ...op, group: "GRUP B" };
       if (op.shift === "MALAM") return { ...op, group: "GRUP C" };
       return { ...op, group: "GRUP A" };
     }
 
-    // Hitung informasi hari kerja (Senin-Sabtu) & rotasi grup mingguan untuk tanggal tertentu
+    // Perhitungan Rotasi Grup Mingguan (Ganti setiap Senin)
     function getRotationInfo(dateStr) {
       const parts = (dateStr || getLocalTodayStr()).split("-").map(Number);
       const target = new Date(parts[0], parts[1] - 1, parts[2]);
-      const dayIdx = target.getDay(); // 0 = Minggu, 1 = Senin .. 6 = Sabtu
+      const dayIdx = target.getDay();
       const dayName = HARI_ID[dayIdx];
       const isSunday = dayIdx === 0;
 
-      // Cari hari Senin pada minggu kerja tersebut (Senin - Sabtu; Minggu masuk minggu berjalan sebelum Senin baru)
       const diffToMonday = dayIdx === 0 ? -6 : (1 - dayIdx);
       const weekMonday = new Date(parts[0], parts[1] - 1, parts[2] + diffToMonday);
       const weekSaturday = new Date(weekMonday.getFullYear(), weekMonday.getMonth(), weekMonday.getDate() + 5);
@@ -162,6 +181,11 @@
       return `${hari}, ${tgl} • ${jam} WIB`;
     }
 
+    // Hak Akses Edit Jadwal: Admin, Koordinator, dan QC memiliki akses edit jadwal
+    function canEditScheduleRole(role) {
+      return role === "Admin" || role === "Koordinator" || role === "QC";
+    }
+
     // State Aplikasi
     let state = {
       user: null,
@@ -170,16 +194,19 @@
       activeTab: "jadwal",
       division: "Sablon",
       shift: "PAGI",
-      sablonLine: "ALL",
-      opGlobalFilter: "SCHEDULED", // Filter tampilan global Operator: SCHEDULED (Terjadwal) atau ALL (Semua)
-      collapsedLines: {},
+      sablonLine: "Line A", // Default Line A agar tabel matriks langsung ringan & fokus di HP
+      onlyNeedsOp: false,   // Filter antrean QC: hanya tampilkan baris yang belum diisi operator
+      opGlobalFilter: "SCHEDULED",
       date: getLocalTodayStr(),
       operators: [...DEFAULT_OPERATORS],
       schedules: {},
+      machineSetups: {},
       releases: {},
       logs: [],
       targets: [],
       masterSubTab: "operators",
+      cellModal: null,
+      setupModal: null,
       inputModal: null,
       confirmDeleteOp: null
     };
@@ -205,6 +232,10 @@
       return `${date}_${div}_${shift}`;
     }
 
+    function getSetupKey(div, unitId) {
+      return `${div}_${unitId}`;
+    }
+
     // --- KONEKSI FIREBASE REALTIME ---
     async function initFirebase() {
       try {
@@ -228,14 +259,21 @@
         const map = { ...state.schedules };
         snap.docs.forEach(d => { map[d.id] = d.data(); });
         state.schedules = map;
-        if (state.user && state.activeTab === "jadwal" && !state.inputModal) render();
+        if (state.user && state.activeTab === "jadwal" && !state.cellModal && !state.inputModal && !state.setupModal) render();
+      }, () => {});
+
+      onSnapshot(collection(db, "machine_setups"), (snap) => {
+        const map = { ...state.machineSetups };
+        snap.docs.forEach(d => { map[d.id] = d.data(); });
+        state.machineSetups = map;
+        if (state.user && state.activeTab === "jadwal" && !state.setupModal) render();
       }, () => {});
 
       onSnapshot(collection(db, "schedule_releases"), (snap) => {
         const map = { ...state.releases };
         snap.docs.forEach(d => { map[d.id] = d.data(); });
         state.releases = map;
-        if (state.user && state.activeTab === "jadwal" && !state.inputModal) render();
+        if (state.user && state.activeTab === "jadwal" && !state.cellModal) render();
       }, () => {});
 
       onSnapshot(collection(db, "production_logs"), (snap) => {
@@ -286,8 +324,12 @@
       state.loginSearch = "";
       state.user = normalizeOperator(found);
 
-      // Jika Operator login, otomatis arahkan shift filter ke shift grupnya minggu ini
       if (state.user.role === "Operator" && state.user.group) {
+        const rot = getRotationInfo(state.date);
+        state.shift = rot.getShiftForGroup(state.user.group);
+      }
+      // Jika Koordinator login, arahkan otomatis ke shift grupnya minggu ini
+      if (state.user.role === "Koordinator" && state.user.group) {
         const rot = getRotationInfo(state.date);
         state.shift = rot.getShiftForGroup(state.user.group);
       }
@@ -303,157 +345,346 @@
 
     window.setFilter = (key, val) => {
       state[key] = val;
-      if (key === "date" && state.user && state.user.role === "Operator" && state.user.group) {
+      if (key === "date" && state.user && (state.user.role === "Operator" || state.user.role === "Koordinator") && state.user.group) {
         const rot = getRotationInfo(val);
         state.shift = rot.getShiftForGroup(state.user.group);
       }
       render();
     };
 
-    window.toggleLineCollapse = (lineKey) => {
-      state.collapsedLines[lineKey] = !state.collapsedLines[lineKey];
-      render();
+    window.stepDate = (delta) => {
+      setFilter("date", shiftDateStr(state.date, delta));
     };
 
-    // --- AKSI JADWAL & RILIS JADWAL (ADMIN) ---
-    window.updateScheduleField = async (unitId, unitName, field, value, skipRender = false) => {
+    // --- EDITOR SEL MATRIKS JADWAL (ADMIN / KOORDINATOR / QC) ---
+    window.openCellModal = (unitId, unitName, shiftName) => {
+      if (!state.user || !canEditScheduleRole(state.user.role)) return;
       const rot = getRotationInfo(state.date);
-      const activeGroup = rot.getGroupForShift(state.shift);
-      const key = getScheduleKey(state.division, state.shift, state.date, unitId);
-      const current = state.schedules[key] || {
-        date: state.date,
+      const activeGroup = rot.getGroupForShift(shiftName);
+      const key = getScheduleKey(state.division, shiftName, state.date, unitId);
+      const sc = state.schedules[key] || {
+        item: "",
+        instruction: "",
+        setupNote: "",
+        operatorId: "",
+        status: "OFF"
+      };
+      const setupRec = state.machineSetups[getSetupKey(state.division, unitId)];
+      state.cellModal = {
         division: state.division,
-        shift: state.shift,
-        group: activeGroup,
+        shift: shiftName,
+        activeGroup,
         unitId,
         unitName,
+        item: sc.item || "",
+        instruction: sc.instruction || "",
+        setupNote: sc.setupNote || "",
+        operatorId: sc.operatorId || "",
+        status: sc.status || (sc.item ? "Running" : "OFF"),
+        showAllOps: false,
+        currentMachineSetup: setupRec ? setupRec.setupItem : ""
+      };
+      render();
+    };
+
+    window.closeCellModal = () => {
+      state.cellModal = null;
+      render();
+    };
+
+    window.setCellTag = (tag) => {
+      if (!state.cellModal) return;
+      state.cellModal.instruction = state.cellModal.instruction === tag ? "" : tag;
+      if (state.cellModal.instruction && state.cellModal.status === "OFF") {
+        state.cellModal.status = "Running";
+      }
+      render();
+    };
+
+    window.applySetupToItem = () => {
+      if (!state.cellModal || !state.cellModal.currentMachineSetup) return;
+      state.cellModal.item = state.cellModal.currentMachineSetup;
+      if (!state.cellModal.instruction) state.cellModal.instruction = "MAIN";
+      if (state.cellModal.status === "OFF") state.cellModal.status = "Running";
+      render();
+    };
+
+    window.toggleCellAllOps = () => {
+      if (!state.cellModal) return;
+      state.cellModal.showAllOps = !state.cellModal.showAllOps;
+      render();
+    };
+
+    window.clearCellSchedule = async () => {
+      const m = state.cellModal;
+      if (!m) return;
+      const key = getScheduleKey(m.division, m.shift, state.date, m.unitId);
+      const cleared = {
+        date: state.date,
+        division: m.division,
+        shift: m.shift,
+        group: m.activeGroup,
+        unitId: m.unitId,
+        unitName: m.unitName,
         operatorId: "",
         item: "",
+        instruction: "",
+        setupNote: "",
         status: "OFF",
-        released: !!state.releases[getReleaseKey(state.division, state.shift, state.date)]?.released,
-        note: ""
+        released: false
       };
-      const updated = { ...current, group: activeGroup, [field]: value };
-      state.schedules[key] = updated;
-      if (!skipRender) render();
-      try {
-        await setDoc(doc(db, "schedules", key), updated);
-      } catch (e) {
-        console.warn("Firestore schedule sync:", e.message);
-      }
-    };
-
-    window.releaseSchedule = async () => {
-      const rot = getRotationInfo(state.date);
-      const activeGroup = rot.getGroupForShift(state.shift);
-      const coordName = rot.getCoordForShift(state.shift);
-      const relKey = getReleaseKey(state.division, state.shift, state.date);
-
-      const units = getCurrentUnits();
-      let assignedCount = 0;
-
-      for (const u of units) {
-        const key = getScheduleKey(state.division, state.shift, state.date, u.id);
-        const sc = state.schedules[key];
-        if (sc && (sc.operatorId || sc.item || sc.status === "Running")) {
-          const updated = {
-            ...sc,
-            group: activeGroup,
-            coordinator: coordName,
-            released: true,
-            releasedAt: Date.now()
-          };
-          state.schedules[key] = updated;
-          if (sc.operatorId) assignedCount++;
-          try {
-            await setDoc(doc(db, "schedules", key), updated);
-          } catch (_) {}
-        }
-      }
-
-      const relPayload = {
-        date: state.date,
-        division: state.division,
-        shift: state.shift,
-        group: activeGroup,
-        coordinator: coordName,
-        released: true,
-        releasedBy: state.user.name,
-        releasedAt: Date.now()
-      };
-      state.releases[relKey] = relPayload;
+      state.schedules[key] = cleared;
+      state.cellModal = null;
       render();
-      showToast(`Jadwal ${state.division} Shift ${state.shift} (${activeGroup}) dirilis untuk ${assignedCount} operator.`);
-
+      showToast(`Sel ${m.unitName} (${m.shift}) dikosongkan.`);
       try {
-        await setDoc(doc(db, "schedule_releases", relKey), relPayload);
-      } catch (e) {
-        console.warn("Firestore release sync:", e.message);
+        await setDoc(doc(db, "schedules", key), cleared);
+      } catch (_) {}
+    };
+
+    window.saveCellSchedule = async (e) => {
+      e.preventDefault();
+      const m = state.cellModal;
+      if (!m) return;
+      const key = getScheduleKey(m.division, m.shift, state.date, m.unitId);
+      const relKey = getReleaseKey(m.division, m.shift, state.date);
+      const alreadyReleased = !!(state.releases[relKey]?.released || state.schedules[key]?.released);
+
+      const finalItem = m.item.trim();
+      const finalInst = m.instruction.trim();
+      const finalSetupNote = m.setupNote.trim();
+      const finalOpId = m.operatorId;
+      let finalStatus = m.status;
+      if ((finalItem || finalOpId) && finalStatus === "OFF") {
+        finalStatus = "Running";
+      }
+
+      const payload = {
+        date: state.date,
+        division: m.division,
+        shift: m.shift,
+        group: m.activeGroup,
+        unitId: m.unitId,
+        unitName: m.unitName,
+        operatorId: finalOpId,
+        item: finalItem,
+        instruction: finalInst,
+        setupNote: finalSetupNote,
+        status: finalStatus,
+        released: alreadyReleased,
+        updatedBy: `${state.user.name} (${state.user.role})`,
+        updatedAt: Date.now()
+      };
+
+      state.schedules[key] = payload;
+
+      // Jika ada instruksi SETUP baru, perbarui juga kolom MESIN TER-SETUP secara otomatis
+      if (finalSetupNote) {
+        const sKey = getSetupKey(m.division, m.unitId);
+        const sData = { division: m.division, unitId: m.unitId, setupItem: finalSetupNote, updatedAt: Date.now() };
+        state.machineSetups[sKey] = sData;
+        try { await setDoc(doc(db, "machine_setups", sKey), sData); } catch (_) {}
+      }
+
+      state.cellModal = null;
+      render();
+      showToast(`Jadwal ${m.unitName} (${m.shift}) tersimpan.`);
+      try {
+        await setDoc(doc(db, "schedules", key), payload);
+      } catch (err) {
+        console.warn("Firestore schedule sync:", err.message);
       }
     };
 
-    window.createTenSpraySlots = async () => {
-      const rot = getRotationInfo(state.date);
-      const activeGroup = rot.getGroupForShift(state.shift);
-      for (let i = 1; i <= 10; i++) {
-        const unitId = `CS-POS-${String(i).padStart(2, '0')}`;
-        const key = getScheduleKey("Cat Semprot", state.shift, state.date, unitId);
-        if (!state.schedules[key]) {
-          const slot = {
-            date: state.date,
-            division: "Cat Semprot",
-            shift: state.shift,
-            group: activeGroup,
-            unitId,
-            unitName: `Pos Semprot ${i}`,
-            operatorId: "",
-            item: "",
-            status: "Running",
-            released: false,
-            note: ""
-          };
-          state.schedules[key] = slot;
-          try {
-            await setDoc(doc(db, "schedules", key), slot);
-          } catch (e) {
-            console.warn("Firestore slot sync:", e.message);
+    // --- EDITOR KOLOM MESIN TER-SETUP ---
+    window.openSetupModal = (unitId, unitName) => {
+      if (!state.user || !canEditScheduleRole(state.user.role)) return;
+      const sKey = getSetupKey(state.division, unitId);
+      const existing = state.machineSetups[sKey];
+      state.setupModal = {
+        division: state.division,
+        unitId,
+        unitName,
+        setupItem: existing ? existing.setupItem : ""
+      };
+      render();
+    };
+
+    window.closeSetupModal = () => {
+      state.setupModal = null;
+      render();
+    };
+
+    window.saveMachineSetup = async (e) => {
+      e.preventDefault();
+      const m = state.setupModal;
+      if (!m) return;
+      const sKey = getSetupKey(m.division, m.unitId);
+      const sData = {
+        division: m.division,
+        unitId: m.unitId,
+        setupItem: m.setupItem.trim(),
+        updatedAt: Date.now()
+      };
+      state.machineSetups[sKey] = sData;
+      state.setupModal = null;
+      render();
+      showToast(`Status Ter-Setup ${m.unitName} diperbarui.`);
+      try {
+        await setDoc(doc(db, "machine_setups", sKey), sData);
+      } catch (_) {}
+    };
+
+    // --- SALIN RENCANA JADWAL DARI HARI KEMARIN (MEMUDAHKAN ADMIN) ---
+    window.copyFromYesterday = async () => {
+      if (!state.user || !canEditScheduleRole(state.user.role)) return;
+      const yesterday = shiftDateStr(state.date, -1);
+      const rotToday = getRotationInfo(state.date);
+      const units = getMatrixUnits();
+      let copied = 0;
+
+      for (const sh of ["PAGI", "SIANG", "MALAM"]) {
+        const grpToday = rotToday.getGroupForShift(sh);
+        for (const u of units) {
+          const prevKey = getScheduleKey(state.division, sh, yesterday, u.id);
+          const prevSc = state.schedules[prevKey];
+          if (prevSc && (prevSc.item || prevSc.instruction)) {
+            const todayKey = getScheduleKey(state.division, sh, state.date, u.id);
+            const existingToday = state.schedules[todayKey];
+            // Jangan timpa jika hari ini sudah diisi
+            if (!existingToday || (!existingToday.item && !existingToday.operatorId)) {
+              const newPayload = {
+                date: state.date,
+                division: state.division,
+                shift: sh,
+                group: grpToday,
+                unitId: u.id,
+                unitName: u.name,
+                operatorId: "", // Operator tetap dikosongkan agar QC mengisi sesuai grup hari ini
+                item: prevSc.item || "",
+                instruction: prevSc.instruction || "MAIN",
+                setupNote: "",
+                status: "Running",
+                released: false
+              };
+              state.schedules[todayKey] = newPayload;
+              copied++;
+              try { await setDoc(doc(db, "schedules", todayKey), newPayload); } catch (_) {}
+            }
           }
         }
       }
       render();
-      showToast("10 Pos Cat Semprot siap digunakan.");
+      if (copied > 0) {
+        showToast(`${copied} sel rencana item disalin dari ${yesterday}.`);
+      } else {
+        showToast(`Tidak ada jadwal kosong yang disalin dari ${yesterday}.`);
+      }
+    };
+
+    // --- RILIS JADWAL KE OPERATOR (ADMIN / KOORDINATOR / QC) ---
+    window.releaseAllShiftsToday = async () => {
+      if (!state.user || !canEditScheduleRole(state.user.role)) return;
+      const rot = getRotationInfo(state.date);
+      const units = getMatrixUnits();
+      let assignedCount = 0;
+
+      for (const sh of ["PAGI", "SIANG", "MALAM"]) {
+        const activeGroup = rot.getGroupForShift(sh);
+        const coordName = rot.getCoordForShift(sh);
+        const relKey = getReleaseKey(state.division, sh, state.date);
+
+        for (const u of units) {
+          const key = getScheduleKey(state.division, sh, state.date, u.id);
+          const sc = state.schedules[key];
+          if (sc && (sc.operatorId || sc.item || sc.status === "Running")) {
+            const updated = {
+              ...sc,
+              group: activeGroup,
+              coordinator: coordName,
+              released: true,
+              releasedAt: Date.now()
+            };
+            state.schedules[key] = updated;
+            if (sc.operatorId) assignedCount++;
+            try { await setDoc(doc(db, "schedules", key), updated); } catch (_) {}
+          }
+        }
+
+        const relPayload = {
+          date: state.date,
+          division: state.division,
+          shift: sh,
+          group: activeGroup,
+          coordinator: coordName,
+          released: true,
+          releasedBy: `${state.user.name} (${state.user.role})`,
+          releasedAt: Date.now()
+        };
+        state.releases[relKey] = relPayload;
+        try { await setDoc(doc(db, "schedule_releases", relKey), relPayload); } catch (_) {}
+      }
+
+      render();
+      showToast(`Jadwal ${state.division} (Pagi, Siang, Malam) dirilis untuk ${assignedCount} operator.`);
+    };
+
+    // --- POS CAT SEMPROT (ADMIN / KOORDINATOR / QC) ---
+    window.createTenSpraySlots = async () => {
+      const rot = getRotationInfo(state.date);
+      for (const sh of ["PAGI", "SIANG", "MALAM"]) {
+        const activeGroup = rot.getGroupForShift(sh);
+        for (let i = 1; i <= 10; i++) {
+          const unitId = `CS-POS-${String(i).padStart(2, '0')}`;
+          const key = getScheduleKey("Cat Semprot", sh, state.date, unitId);
+          if (!state.schedules[key]) {
+            const slot = {
+              date: state.date,
+              division: "Cat Semprot",
+              shift: sh,
+              group: activeGroup,
+              unitId,
+              unitName: `Pos Semprot ${i}`,
+              operatorId: "",
+              item: "",
+              instruction: "",
+              status: "OFF",
+              released: false
+            };
+            state.schedules[key] = slot;
+            try { await setDoc(doc(db, "schedules", key), slot); } catch (_) {}
+          }
+        }
+      }
+      render();
+      showToast("10 Pos Cat Semprot (Pagi, Siang, Malam) siap diisi.");
     };
 
     window.addOneSpraySlot = async () => {
       const rot = getRotationInfo(state.date);
-      const activeGroup = rot.getGroupForShift(state.shift);
-      const existing = Object.values(state.schedules).filter(
-        s => s.date === state.date && s.division === "Cat Semprot" && s.shift === state.shift
-      );
-      const nextNum = existing.length + 1;
+      const currentUnits = getMatrixUnits();
+      const nextNum = currentUnits.length + 1;
       const unitId = `CS-POS-${String(nextNum).padStart(2, '0')}`;
-      const key = getScheduleKey("Cat Semprot", state.shift, state.date, unitId);
-      const slot = {
-        date: state.date,
-        division: "Cat Semprot",
-        shift: state.shift,
-        group: activeGroup,
-        unitId,
-        unitName: `Pos Semprot ${nextNum}`,
-        operatorId: "",
-        item: "",
-        status: "Running",
-        released: false,
-        note: ""
-      };
-      state.schedules[key] = slot;
-      render();
-      try {
-        await setDoc(doc(db, "schedules", key), slot);
-      } catch (e) {
-        console.warn("Firestore slot sync:", e.message);
+      for (const sh of ["PAGI", "SIANG", "MALAM"]) {
+        const key = getScheduleKey("Cat Semprot", sh, state.date, unitId);
+        const slot = {
+          date: state.date,
+          division: "Cat Semprot",
+          shift: sh,
+          group: rot.getGroupForShift(sh),
+          unitId,
+          unitName: `Pos Semprot ${nextNum}`,
+          operatorId: "",
+          item: "",
+          instruction: "",
+          status: "OFF",
+          released: false
+        };
+        state.schedules[key] = slot;
+        try { await setDoc(doc(db, "schedules", key), slot); } catch (_) {}
       }
-      showToast(`${slot.unitName} ditambahkan.`);
+      render();
+      showToast(`Pos Semprot ${nextNum} ditambahkan.`);
     };
 
     // --- INPUT HASIL PRODUKSI ---
@@ -461,7 +692,6 @@
       const key = getScheduleKey(divName, shiftName, state.date, unitId);
       const sc = state.schedules[key];
       const latestItem = sc && sc.item ? sc.item : (item || "");
-      // Jika user adalah Operator, paksa menggunakan ID dirinya sendiri
       const lockedOpId = state.user.role === "Operator"
         ? state.user.id
         : (sc && sc.operatorId ? sc.operatorId : (operatorId || ""));
@@ -531,7 +761,8 @@
       const group = document.getElementById("newOpGroup").value;
       const role = document.getElementById("newOpRole").value;
       if (!id || !name) return;
-      const op = { id, name, group: role === "Admin" ? "ALL" : group, role };
+      const finalGroup = (role === "Admin" || role === "QC") ? "ALL" : group;
+      const op = { id, name, group: finalGroup, role };
       const idx = state.operators.findIndex(o => o.id === id);
       if (idx >= 0) state.operators[idx] = op;
       else state.operators.push(op);
@@ -591,146 +822,386 @@
       }
     };
 
-    function getCurrentUnits() {
+    // Daftar unit untuk matriks & jadwal global
+    function getMatrixUnits() {
       if (state.division === "Sablon") {
         return state.sablonLine === "ALL" ? SABLON_MACHINES : SABLON_MACHINES.filter(m => m.line === state.sablonLine);
       }
       if (state.division === "ROTARI") {
         return ROTARI_MACHINES;
       }
-      const list = Object.values(state.schedules)
-        .filter(s => s.date === state.date && s.division === "Cat Semprot" && s.shift === state.shift)
-        .sort((a, b) => a.unitId.localeCompare(b.unitId));
-      return list.map(s => ({ id: s.unitId, name: s.unitName }));
+      const uniqueIds = new Set();
+      const list = [];
+      Object.values(state.schedules)
+        .filter(s => s.date === state.date && s.division === "Cat Semprot")
+        .sort((a, b) => a.unitId.localeCompare(b.unitId))
+        .forEach(s => {
+          if (!uniqueIds.has(s.unitId)) {
+            uniqueIds.add(s.unitId);
+            const num = s.unitId.replace("CS-POS-", "");
+            list.push({ id: s.unitId, shortCode: `POS ${Number(num)}`, name: s.unitName });
+          }
+        });
+      return list;
     }
 
-    // Filter HANYA karyawan dengan role === "Operator" yang tergabung pada Grup aktif shift tersebut
-    function getEligibleOperatorsForShift(dateStr, shiftName) {
+    function getEligibleOperatorsForShift(dateStr, shiftName, includeAll = false) {
+      if (includeAll) {
+        return state.operators.filter(o => o.role === "Operator");
+      }
       const rot = getRotationInfo(dateStr);
       const activeGroup = rot.getGroupForShift(shiftName);
       return state.operators.filter(o => o.role === "Operator" && o.group === activeGroup);
     }
 
-    // Merender kartu satu unit mesin/pos untuk Admin / Koordinator
-    function renderUnitCard(u, eligibleOps, activeGroup) {
-      const key = getScheduleKey(state.division, state.shift, state.date, u.id);
-      const sc = state.schedules[key] || { operatorId: "", item: "", status: "OFF", note: "" };
-      const statusColor = sc.status === "Running" ? "bg-emerald-50 text-emerald-700 border-emerald-200" :
-                          sc.status === "Setup" ? "bg-amber-50 text-amber-700 border-amber-200" :
-                          "bg-slate-100 text-slate-600 border-slate-200";
-      const canEditSchedule = state.user && state.user.role === "Admin";
+    // --- RENDER TABEL MATRIKS ALA GOOGLE SHEET (ADMIN / KOORDINATOR / QC) ---
+    function renderMatrixSchedule() {
+      const rot = getRotationInfo(state.date);
+      const units = getMatrixUnits();
+      const shifts = ["PAGI", "SIANG", "MALAM"];
+
+      // Hitung sel yang sudah diisi item oleh Admin namun operator masih kosong (antrean QC/Koord)
+      let missingOpCount = 0;
+      let filledCellsCount = 0;
+      units.forEach(u => {
+        shifts.forEach(sh => {
+          const sc = state.schedules[getScheduleKey(state.division, sh, state.date, u.id)];
+          if (sc && (sc.item || sc.operatorId)) {
+            filledCellsCount++;
+            if (sc.item && !sc.operatorId) missingOpCount++;
+          }
+        });
+      });
+
+      const displayedUnits = state.onlyNeedsOp
+        ? units.filter(u => shifts.some(sh => {
+            const sc = state.schedules[getScheduleKey(state.division, sh, state.date, u.id)];
+            return sc && sc.item && !sc.operatorId;
+          }))
+        : units;
+
+      const allReleased = shifts.every(sh => state.releases[getReleaseKey(state.division, sh, state.date)]?.released);
 
       return `
-        <div class="bg-white p-3 rounded-2xl shadow-2xs border border-slate-200/85 space-y-2">
-          <!-- Baris Atas: Kode Mesin, Nama Mesin & Status -->
-          <div class="flex items-center justify-between gap-2">
-            <div class="min-w-0 flex items-center gap-1.5">
-              <span class="text-[10px] font-extrabold text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded-md uppercase tracking-wide shrink-0">${u.id}</span>
-              <span class="font-bold text-sm text-slate-900 truncate">${u.name}</span>
-            </div>
-            <select ${canEditSchedule ? '' : 'disabled'} onchange="updateScheduleField('${u.id}','${u.name}','status',this.value)"
-              class="px-2.5 py-1 rounded-xl text-xs font-bold border shrink-0 ${statusColor} focus:outline-none">
-              <option value="Running" ${sc.status === 'Running' ? 'selected' : ''}>Running</option>
-              <option value="Setup" ${sc.status === 'Setup' ? 'selected' : ''}>Setup</option>
-              <option value="OFF" ${sc.status === 'OFF' ? 'selected' : ''}>OFF</option>
-            </select>
-          </div>
-
-          <!-- Baris Bawah: Dropdown khusus Operator Grup Aktif, Item & Input Hasil -->
-          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-            <select ${canEditSchedule ? '' : 'disabled'} onchange="updateScheduleField('${u.id}','${u.name}','operatorId',this.value,true)"
-              class="sm:col-span-5 w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-800 bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500">
-              <option value="">-- Pilih Operator (${activeGroup}) --</option>
-              ${eligibleOps.map(op => `
-                <option value="${op.id}" ${sc.operatorId === op.id ? 'selected' : ''}>
-                  ${op.id} - ${op.name}
-                </option>
+        <div class="space-y-3">
+          <!-- Panel Kontrol Atas -->
+          <div class="bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200/80 space-y-2.5">
+            <!-- Pilih Divisi -->
+            <div class="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
+              ${["Sablon", "Cat Semprot", "ROTARI"].map(d => `
+                <button onclick="setFilter('division','${d}')"
+                  class="py-2 rounded-lg text-xs font-bold transition ${state.division === d ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
+                  ${d}
+                </button>
               `).join("")}
-            </select>
+            </div>
 
-            <div class="sm:col-span-7 flex items-center gap-1.5">
-              <input type="text" ${canEditSchedule ? '' : 'readonly'} value="${sc.item || ''}"
-                oninput="updateScheduleField('${u.id}','${u.name}','item',this.value,true)"
-                placeholder="Nama item..."
-                class="min-w-0 flex-1 px-2.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 bg-white focus:outline-none focus:border-indigo-500" />
-              <button type="button" onclick="openOutputModal('${state.division}','${state.shift}','${u.id}','${u.name}','${sc.operatorId || ''}','${(sc.item || '').replace(/'/g, '')}')"
-                class="px-3 py-2 rounded-xl bg-indigo-600 active:bg-indigo-700 text-white text-xs font-bold shrink-0 shadow-2xs transition">
-                Input Hasil
+            <!-- Navigasi Tanggal (< Kemarin | Hari, Tanggal | Besok >) & Filter Line -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-xl p-1 flex-1 min-w-[210px]">
+                <button type="button" onclick="stepDate(-1)" class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 active:bg-slate-100">◀</button>
+                <div class="flex-1 flex items-center justify-center gap-1.5 px-1">
+                  <span class="text-xs font-extrabold text-indigo-600">${rot.dayName},</span>
+                  <input type="date" value="${state.date}" onchange="setFilter('date', this.value)"
+                    class="text-xs font-bold text-slate-900 bg-transparent focus:outline-none" />
+                </div>
+                <button type="button" onclick="stepDate(1)" class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 active:bg-slate-100">▶</button>
+              </div>
+
+              ${state.division === "Sablon" ? `
+                <select onchange="setFilter('sablonLine', this.value)"
+                  class="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 bg-slate-50 focus:outline-none focus:border-indigo-500">
+                  <option value="Line A" ${state.sablonLine === 'Line A' ? 'selected' : ''}>Line A (10)</option>
+                  <option value="Line B" ${state.sablonLine === 'Line B' ? 'selected' : ''}>Line B (10)</option>
+                  <option value="Line C" ${state.sablonLine === 'Line C' ? 'selected' : ''}>Line C (9)</option>
+                  <option value="ALL" ${state.sablonLine === 'ALL' ? 'selected' : ''}>Semua (29)</option>
+                </select>
+              ` : ""}
+            </div>
+
+            <!-- Baris Pintasan Aksi: Salin Kemarin, Antrean Operator QC, dan Rilis Jadwal -->
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button type="button" onclick="copyFromYesterday()"
+                  class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition">
+                  Salin Kemarin
+                </button>
+                <button type="button" onclick="setFilter('onlyNeedsOp', ${!state.onlyNeedsOp})"
+                  class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${state.onlyNeedsOp ? 'bg-amber-500 text-white border-amber-600' : missingOpCount > 0 ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-slate-50 text-slate-500 border-slate-200'}">
+                  ${missingOpCount > 0 ? `${missingOpCount} Butuh Operator` : 'Operator Lengkap'}
+                </button>
+              </div>
+
+              <button type="button" onclick="releaseAllShiftsToday()"
+                class="px-3.5 py-1.5 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white text-xs font-bold shadow-2xs transition">
+                ${allReleased ? "Update & Rilis" : "Rilis Jadwal"}
               </button>
             </div>
+
+            ${state.division === "Cat Semprot" ? `
+              <div class="grid grid-cols-2 gap-2 pt-0.5">
+                <button onclick="createTenSpraySlots()"
+                  class="py-2 px-3 rounded-xl bg-indigo-600 active:bg-indigo-700 text-white text-xs font-bold shadow-2xs">
+                  + Buat 10 Pos
+                </button>
+                <button onclick="addOneSpraySlot()"
+                  class="py-2 px-3 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold">
+                  + Tambah 1 Pos
+                </button>
+              </div>
+            ` : ""}
           </div>
+
+          <!-- Tabel Matriks ala Google Sheet -->
+          ${displayedUnits.length === 0 ? `
+            <div class="bg-white p-6 rounded-2xl border border-slate-200/80 text-center space-y-2 shadow-sm">
+              <div class="text-sm font-bold text-slate-700">
+                ${state.onlyNeedsOp ? "Semua mesin sudah terisi nama operator!" : "Belum Ada Unit / Pos Terdaftar"}
+              </div>
+              <p class="text-xs text-slate-500">
+                ${state.onlyNeedsOp ? "Ketuk tombol filter di atas untuk menampilkan semua mesin kembali." : "Gunakan tombol di atas untuk membuat pos kerja."}
+              </p>
+            </div>
+          ` : `
+            <div class="bg-white rounded-2xl border border-slate-300 shadow-sm overflow-hidden">
+              <div class="overflow-x-auto">
+                <table class="w-full border-collapse text-center min-w-[680px]">
+                  <thead>
+                    <tr class="bg-indigo-100/80 text-slate-900 border-b border-slate-300">
+                      <th rowspan="2" class="sticky-col bg-indigo-100 border-r border-slate-300 px-2.5 py-2 text-xs font-black uppercase tracking-wider w-[74px]">
+                        MESIN
+                      </th>
+                      <th colspan="3" class="border-r border-slate-300 py-1.5 px-2 text-xs font-black uppercase tracking-wide text-indigo-950">
+                        Jadwal ${esc(state.division)} • ${rot.dayName}, ${state.date}
+                      </th>
+                      <th rowspan="2" class="bg-indigo-100/90 px-2.5 py-2 text-[11px] font-black uppercase tracking-wide w-[135px]">
+                        MESIN TER-SETUP
+                      </th>
+                    </tr>
+                    <tr class="bg-indigo-50/90 border-b border-slate-300 text-[11px]">
+                      ${shifts.map(sh => {
+                        const grp = rot.getGroupForShift(sh);
+                        const coord = rot.getCoordForShift(sh);
+                        return `
+                          <th class="border-r border-slate-300 py-1.5 px-2 w-[155px]">
+                            <div class="font-extrabold text-slate-900">${sh}</div>
+                            <div class="text-[10px] font-bold text-indigo-700">${grp} • ${esc(coord)}</div>
+                          </th>
+                        `;
+                      }).join("")}
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-300">
+                    ${displayedUnits.map(u => {
+                      const setupRec = state.machineSetups[getSetupKey(state.division, u.id)];
+                      const setupText = setupRec ? setupRec.setupItem : "";
+                      return `
+                        <tr class="hover:bg-slate-50/60">
+                          <!-- Kolom Sticky MESIN -->
+                          <td class="sticky-col bg-indigo-50/70 border-r border-slate-300 px-2 py-2.5 align-middle">
+                            <div class="font-black text-xs text-slate-900">${esc(u.shortCode)}</div>
+                            ${state.division !== "Sablon" ? `<div class="text-[9px] font-semibold text-slate-500 leading-tight mt-0.5">${esc(u.name)}</div>` : ""}
+                          </td>
+
+                          <!-- 3 Kolom Shift: PAGI, SIANG, MALAM -->
+                          ${shifts.map(sh => {
+                            const key = getScheduleKey(state.division, sh, state.date, u.id);
+                            const sc = state.schedules[key] || { item: "", instruction: "", setupNote: "", operatorId: "", status: "OFF" };
+                            const opObj = sc.operatorId ? state.operators.find(o => o.id === sc.operatorId) : null;
+                            const opLabel = opObj ? opObj.name : sc.operatorId;
+                            const needsOp = !!(sc.item && !sc.operatorId);
+                            const cellBg = needsOp
+                              ? "bg-amber-50/95 hover:bg-amber-100/80"
+                              : sc.status === "Setup"
+                              ? "bg-purple-50/70 hover:bg-purple-100/60"
+                              : sc.item || sc.operatorId
+                              ? "bg-white hover:bg-indigo-50/40"
+                              : "bg-slate-50/40 hover:bg-slate-100/70";
+
+                            const instColor = (sc.instruction || "").toUpperCase().includes("SETUP")
+                              ? "text-purple-700"
+                              : "text-rose-600";
+
+                            return `
+                              <td onclick="openCellModal('${u.id}','${esc(u.name)}','${sh}')"
+                                class="border-r border-slate-300 p-2 align-middle cursor-pointer transition select-none ${cellBg}">
+                                ${(!sc.item && !sc.instruction && !sc.operatorId && !sc.setupNote) ? `
+                                  <span class="text-[11px] font-medium text-slate-300">+ Isi</span>
+                                ` : `
+                                  <div class="space-y-0.5 leading-tight">
+                                    ${sc.item ? `<div class="text-[11px] font-extrabold text-slate-900 uppercase">${esc(sc.item)}</div>` : ""}
+                                    ${sc.instruction ? `<div class="text-[10px] font-extrabold ${instColor}">${esc(sc.instruction)}</div>` : ""}
+                                    ${sc.setupNote ? `<div class="text-[10px] font-bold text-purple-700">SETUP ${esc(sc.setupNote)}</div>` : ""}
+                                    ${opLabel ? `
+                                      <div class="text-[11px] font-bold text-amber-700 pt-0.5">${esc(opLabel)}</div>
+                                    ` : sc.item ? `
+                                      <div class="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950 text-[9px] font-extrabold">
+                                        Isi Operator
+                                      </div>
+                                    ` : ""}
+                                  </div>
+                                `}
+                              </td>
+                            `;
+                          }).join("")}
+
+                          <!-- Kolom Kanan: MESIN TER-SETUP -->
+                          <td onclick="openSetupModal('${u.id}','${esc(u.name)}')"
+                            class="px-2 py-2 align-middle cursor-pointer hover:bg-indigo-50/50 transition">
+                            ${setupText ? `
+                              <div class="text-[11px] font-bold text-slate-800 uppercase leading-tight">${esc(setupText)}</div>
+                            ` : `
+                              <span class="text-[10px] text-slate-300">-</span>
+                            `}
+                          </td>
+                        </tr>
+                      `;
+                    }).join("")}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div class="text-[11px] text-slate-400 px-1 flex items-center justify-between">
+              <span>Geser tabel ke samping untuk melihat Siang, Malam & Ter-Setup</span>
+              <span>${filledCellsCount} sel terisi</span>
+            </div>
+          `}
         </div>
       `;
     }
 
-    // Mengelompokkan mesin Sablon berdasarkan Line A, Line B, dan Line C
-    function renderSablonGrouped(units, eligibleOps, activeGroup) {
-      if (state.sablonLine !== "ALL") {
-        const activeCount = units.filter(u => {
-          const sc = state.schedules[getScheduleKey("Sablon", state.shift, state.date, u.id)];
-          return sc && (sc.operatorId || sc.item || sc.status === "Running");
-        }).length;
-
-        return `
-          <div class="space-y-2.5">
-            <div class="bg-indigo-50/90 border border-indigo-200/80 px-3.5 py-2.5 rounded-2xl flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <span class="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
-                <span class="text-xs font-extrabold text-indigo-950 uppercase tracking-wide">${state.sablonLine} (${units.length} Mesin)</span>
-              </div>
-              <span class="text-[11px] font-bold text-indigo-700 bg-white px-2.5 py-0.5 rounded-lg border border-indigo-200/70">
-                ${activeCount} Terjadwal
-              </span>
-            </div>
-            <div class="space-y-2">
-              ${units.map(u => renderUnitCard(u, eligibleOps, activeGroup)).join("")}
-            </div>
-          </div>
-        `;
-      }
-
-      const lines = [
-        { key: "Line A", label: "Line A", badgeColor: "bg-indigo-600" },
-        { key: "Line B", label: "Line B", badgeColor: "bg-sky-600" },
-        { key: "Line C", label: "Line C", badgeColor: "bg-emerald-600" }
-      ];
+    // --- MODAL EDIT SEL MATRIKS (DIPAKAI ADMIN, KOORDINATOR & QC) ---
+    function renderCellModal() {
+      const m = state.cellModal;
+      if (!m) return "";
+      const eligibleOps = getEligibleOperatorsForShift(state.date, m.shift, m.showAllOps);
+      const quickTags = ["MAIN", "WAJIB MAIN", "MAIN habiskan sisa"];
 
       return `
-        <div class="space-y-3.5">
-          ${lines.map(lineInfo => {
-            const lineUnits = units.filter(m => m.line === lineInfo.key);
-            const activeCount = lineUnits.filter(u => {
-              const sc = state.schedules[getScheduleKey("Sablon", state.shift, state.date, u.id)];
-              return sc && (sc.operatorId || sc.item || sc.status === "Running");
-            }).length;
-            const isCollapsed = !!state.collapsedLines[lineInfo.key];
+        <div class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <form onsubmit="saveCellSchedule(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <div class="text-[11px] font-extrabold text-indigo-600 uppercase">${esc(m.division)} • Shift ${m.shift} (${m.activeGroup})</div>
+                <h3 class="font-black text-base text-slate-900">${esc(m.unitName)}</h3>
+              </div>
+              <button type="button" onclick="closeCellModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold flex items-center justify-center">✕</button>
+            </div>
 
-            return `
-              <section class="bg-slate-100/80 border border-slate-200/90 rounded-2xl p-2.5 space-y-2">
-                <button type="button" onclick="toggleLineCollapse('${lineInfo.key}')"
-                  class="w-full bg-white border border-slate-200/90 px-3.5 py-2.5 rounded-xl shadow-2xs flex items-center justify-between text-left">
-                  <div class="flex items-center gap-2">
-                    <span class="w-2.5 h-2.5 rounded-full ${lineInfo.badgeColor}"></span>
-                    <h2 class="text-xs font-extrabold text-slate-900 uppercase tracking-wider">${lineInfo.label}</h2>
-                    <span class="text-[11px] font-semibold text-slate-400">• ${lineUnits.length} Mesin</span>
-                  </div>
-                  <div class="flex items-center gap-2">
-                    <span class="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-lg border border-indigo-100">
-                      ${activeCount} Aktif
-                    </span>
-                    <svg class="w-4 h-4 text-slate-400 transition-transform ${isCollapsed ? '-rotate-90' : ''}" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
-                    </svg>
-                  </div>
+            <!-- Nama Item / Produk -->
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="text-xs font-bold text-slate-700">Nama Item / Produk</label>
+                ${m.currentMachineSetup ? `
+                  <button type="button" onclick="applySetupToItem()" class="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-lg border border-indigo-200">
+                    Ambil Ter-Setup: ${esc(m.currentMachineSetup)}
+                  </button>
+                ` : ""}
+              </div>
+              <input type="text" value="${esc(m.item)}" oninput="state.cellModal.item = this.value"
+                placeholder="Contoh: BODY TRUCK OLENG"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold uppercase focus:outline-none focus:border-indigo-500" />
+            </div>
+
+            <!-- Tag Instruksi Cepat (MAIN / WAJIB MAIN / MAIN habiskan sisa) -->
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">Instruksi Jalan (1-Klik)</label>
+              <div class="flex flex-wrap gap-1.5">
+                ${quickTags.map(tag => `
+                  <button type="button" onclick="setCellTag('${tag}')"
+                    class="px-2.5 py-1.5 rounded-xl text-xs font-extrabold border transition ${m.instruction === tag ? 'bg-rose-600 text-white border-rose-600 shadow-2xs' : 'bg-rose-50/70 text-rose-700 border-rose-200'}">
+                    ${tag}
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+
+            <!-- Rencana Setup Berikutnya (Opsional) -->
+            <div>
+              <label class="block text-xs font-bold text-purple-700 mb-1">Rencana SETUP Berikutnya (Opsional)</label>
+              <input type="text" value="${esc(m.setupNote)}" oninput="state.cellModal.setupNote = this.value"
+                placeholder="Contoh: BAK TRUCK SCHOOL"
+                class="w-full px-3.5 py-2 rounded-xl border border-purple-200 bg-purple-50/40 text-sm font-semibold uppercase focus:outline-none focus:border-purple-500" />
+            </div>
+
+            <!-- Pilih Operator (Diisi QC / Koordinator / Admin) -->
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="text-xs font-bold text-slate-700">Operator (${m.showAllOps ? 'Semua Grup' : m.activeGroup})</label>
+                <button type="button" onclick="toggleCellAllOps()" class="text-[11px] font-bold text-indigo-600">
+                  ${m.showAllOps ? `Filter ${m.activeGroup}` : 'Tampilkan Semua Grup'}
                 </button>
-                ${isCollapsed ? "" : `
-                  <div class="space-y-2 pt-0.5">
-                    ${lineUnits.map(u => renderUnitCard(u, eligibleOps, activeGroup)).join("")}
-                  </div>
-                `}
-              </section>
-            `;
-          }).join("")}
+              </div>
+              <select onchange="state.cellModal.operatorId = this.value"
+                class="w-full px-3 py-2.5 rounded-xl border border-amber-300 bg-amber-50/50 text-sm font-bold text-slate-900 focus:outline-none focus:border-indigo-500">
+                <option value="">-- Belum Diisi Operator --</option>
+                ${eligibleOps.map(op => `
+                  <option value="${op.id}" ${m.operatorId === op.id ? 'selected' : ''}>
+                    ${op.id} — ${op.name} (${op.group})
+                  </option>
+                `).join("")}
+              </select>
+            </div>
+
+            <!-- Status Mesin -->
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Status Mesin</label>
+              <div class="grid grid-cols-3 gap-1.5">
+                ${["Running", "Setup", "OFF"].map(st => `
+                  <button type="button" onclick="state.cellModal.status = '${st}'; render();"
+                    class="py-2 rounded-xl text-xs font-bold border transition ${m.status === st ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'}">
+                    ${st}
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+
+            <!-- Tombol Simpan, Input Hasil & Kosongkan -->
+            <div class="pt-1 space-y-2">
+              <button type="submit" class="w-full py-3 rounded-2xl bg-indigo-600 active:bg-indigo-700 text-white font-bold text-sm shadow-sm">
+                Simpan Sel Jadwal
+              </button>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button"
+                  onclick="const d=state.cellModal; closeCellModal(); openOutputModal(d.division, d.shift, d.unitId, d.unitName, d.operatorId, d.item);"
+                  class="py-2.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">
+                  Input Hasil Produksi
+                </button>
+                <button type="button" onclick="clearCellSchedule()"
+                  class="py-2.5 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold">
+                  Kosongkan Sel
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      `;
+    }
+
+    // --- MODAL EDIT MESIN TER-SETUP ---
+    function renderSetupModal() {
+      const m = state.setupModal;
+      if (!m) return "";
+      return `
+        <div class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <form onsubmit="saveMachineSetup(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3.5 shadow-2xl border border-slate-100">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <div class="text-[11px] font-extrabold text-indigo-600 uppercase">MESIN TER-SETUP</div>
+                <h3 class="font-black text-base text-slate-900">${esc(m.unitName)}</h3>
+              </div>
+              <button type="button" onclick="closeSetupModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold flex items-center justify-center">✕</button>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Item Terpasang di Mesin Saat Ini</label>
+              <input type="text" value="${esc(m.setupItem)}" oninput="state.setupModal.setupItem = this.value"
+                placeholder="Contoh: BODY TRUCK OLENG"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-bold uppercase focus:outline-none focus:border-indigo-500" />
+            </div>
+            <button type="submit" class="w-full py-3 rounded-2xl bg-indigo-600 text-white font-bold text-sm">
+              Simpan Status Ter-Setup
+            </button>
+          </form>
         </div>
       `;
     }
@@ -742,21 +1213,18 @@
       const myShiftThisWeek = rot.getShiftForGroup(myGroup);
       const myCoord = rot.getCoordForShift(myShiftThisWeek);
 
-      // Cari semua jadwal pada tanggal ini yang ditugaskan ke ID operator ini & sudah dirilis
       const myTasks = Object.values(state.schedules).filter(sc => {
         if (sc.date !== state.date || sc.operatorId !== state.user.id) return false;
         const relKey = getReleaseKey(sc.division, sc.shift, sc.date);
-        const isReleased = sc.released || (state.releases[relKey] && state.releases[relKey].released);
-        return isReleased;
+        return !!(sc.released || (state.releases[relKey] && state.releases[relKey].released));
       });
 
       return `
         <div class="space-y-3">
-          <!-- Kartu Identitas Grup & Rotasi Shift Minggu Ini -->
           <div class="bg-white p-4 rounded-2xl border border-slate-200/85 shadow-sm space-y-2.5">
             <div class="flex items-center justify-between">
               <span class="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100">
-                ${myGroup} • Koord: ${myCoord}
+                ${myGroup} • Koord: ${esc(myCoord)}
               </span>
               <span class="text-xs font-bold text-slate-500">${rot.dayName}</span>
             </div>
@@ -773,10 +1241,9 @@
             </div>
           </div>
 
-          <!-- Daftar Tugas yang Dirilis Admin untuk Operator Ini -->
           <div class="flex items-center justify-between px-1">
             <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-600">Jadwal Tugas Anda (${myTasks.length})</h2>
-            <span class="text-[11px] font-semibold text-indigo-600">ID: ${state.user.id}</span>
+            <span class="text-[11px] font-semibold text-indigo-600">ID: ${esc(state.user.id)}</span>
           </div>
 
           ${rot.isSunday ? `
@@ -787,52 +1254,51 @@
           ` : myTasks.length === 0 ? `
             <div class="bg-white p-5 rounded-2xl border border-slate-200/80 text-center space-y-1 shadow-sm">
               <div class="text-sm font-bold text-slate-800">Belum Ada Jadwal Tugas Pribadi</div>
-              <p class="text-xs text-slate-500">Admin belum merilis penempatan mesin untuk <b>${state.user.name} (${state.user.id})</b> pada tanggal <b>${state.date}</b>.</p>
+              <p class="text-xs text-slate-500">Admin / QC belum merilis penempatan mesin untuk <b>${esc(state.user.name)} (${esc(state.user.id)})</b> pada tanggal <b>${state.date}</b>.</p>
             </div>
           ` : myTasks.map(t => `
             <div class="bg-white p-4 rounded-2xl border border-indigo-200/80 shadow-sm space-y-3">
               <div class="flex items-start justify-between gap-2">
                 <div>
                   <div class="flex items-center gap-1.5">
-                    <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-md bg-indigo-600 text-white">${t.division}</span>
+                    <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-md bg-indigo-600 text-white">${esc(t.division)}</span>
                     <span class="text-[11px] font-bold text-slate-500">Shift ${t.shift}</span>
                   </div>
-                  <h3 class="font-black text-base text-slate-900 mt-1.5">${t.unitName} <span class="text-xs font-semibold text-slate-400">(${t.unitId})</span></h3>
+                  <h3 class="font-black text-base text-slate-900 mt-1.5">${esc(t.unitName)} <span class="text-xs font-semibold text-slate-400">(${esc(t.unitId)})</span></h3>
                 </div>
                 <span class="text-[11px] font-bold px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  ${t.status || "Running"}
+                  ${esc(t.status || "Running")}
                 </span>
               </div>
 
-              <div class="bg-slate-50 p-3 rounded-xl border border-slate-200/70">
-                <div class="text-[11px] font-semibold text-slate-400 uppercase">Item / Produk Dikerjakan</div>
-                <div class="text-sm font-bold text-slate-900 mt-0.5">${t.item || "Belum diisi item"}</div>
+              <div class="bg-slate-50 p-3 rounded-xl border border-slate-200/70 space-y-1">
+                <div class="text-[11px] font-semibold text-slate-400 uppercase">Item & Instruksi Kerja</div>
+                <div class="text-sm font-black text-slate-900 uppercase">${esc(t.item || "Belum diisi item")}</div>
+                ${t.instruction ? `<div class="text-xs font-extrabold text-rose-600">${esc(t.instruction)}</div>` : ""}
+                ${t.setupNote ? `<div class="text-xs font-bold text-purple-700">SETUP: ${esc(t.setupNote)}</div>` : ""}
               </div>
 
               <button type="button"
-                onclick="openOutputModal('${t.division}','${t.shift}','${t.unitId}','${t.unitName}','${state.user.id}','${(t.item || '').replace(/'/g, '')}')"
+                onclick="openOutputModal('${esc(t.division)}','${t.shift}','${t.unitId}','${esc(t.unitName)}','${esc(state.user.id)}','${esc(t.item || '')}')"
                 class="w-full py-3 rounded-xl bg-indigo-600 active:bg-indigo-700 text-white font-bold text-sm shadow-sm transition">
-                Input Hasil (${state.user.id})
+                Input Hasil (${esc(state.user.id)})
               </button>
             </div>
           `).join("")}
 
-          <!-- Jadwal Global Ringkas (Mode Lihat Saja untuk Operator) -->
           ${renderOperatorGlobalSchedule(rot)}
         </div>
       `;
     }
 
-    // Komponen Jadwal Global Ringkas (Read-Only) bagi Operator untuk memantau seluruh mesin/divisi
     function renderOperatorGlobalSchedule(rot) {
       const globalGroup = rot.getGroupForShift(state.shift);
       const globalCoord = rot.getCoordForShift(state.shift);
-      const allUnits = getCurrentUnits();
+      const allUnits = getMatrixUnits();
 
-      // Gabungkan data jadwal ke setiap unit
       const enrichedUnits = allUnits.map(u => {
         const key = getScheduleKey(state.division, state.shift, state.date, u.id);
-        const sc = state.schedules[key] || { operatorId: "", item: "", status: "OFF" };
+        const sc = state.schedules[key] || { operatorId: "", item: "", instruction: "", status: "OFF" };
         const opObj = sc.operatorId ? state.operators.find(o => o.id === sc.operatorId) : null;
         const hasActivity = !!(sc.operatorId || sc.item || sc.status === "Running" || sc.status === "Setup");
         return {
@@ -868,7 +1334,6 @@
           </div>
 
           <div class="bg-white p-3 rounded-2xl border border-slate-200/85 shadow-sm space-y-2.5">
-            <!-- Filter Divisi -->
             <div class="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
               ${["Sablon", "Cat Semprot", "ROTARI"].map(d => `
                 <button type="button" onclick="setFilter('division','${d}')"
@@ -878,7 +1343,6 @@
               `).join("")}
             </div>
 
-            <!-- Filter Shift -->
             <div class="grid grid-cols-3 gap-1.5">
               ${["PAGI", "SIANG", "MALAM"].map(s => `
                 <button type="button" onclick="setFilter('shift','${s}')"
@@ -889,11 +1353,10 @@
             </div>
 
             <div class="flex items-center justify-between text-[11px] text-slate-500 px-1 pt-0.5 border-t border-slate-100">
-              <span>${globalGroup} • Koord: <b class="text-slate-800">${globalCoord}</b></span>
+              <span>${globalGroup} • Koord: <b class="text-slate-800">${esc(globalCoord)}</b></span>
               <span>${displayedUnits.length} Unit</span>
             </div>
 
-            <!-- Daftar Ringkas Jadwal Global -->
             ${displayedUnits.length === 0 ? `
               <div class="py-6 text-center space-y-1">
                 <div class="text-xs font-bold text-slate-600">Belum ada mesin terjadwal aktif</div>
@@ -911,17 +1374,17 @@
                     <div class="py-2.5 px-2 rounded-xl flex items-center justify-between gap-2 ${row.isMine ? 'bg-indigo-50/70' : ''}">
                       <div class="min-w-0 flex-1">
                         <div class="flex items-center gap-1.5">
-                          <span class="text-[10px] font-extrabold text-indigo-600 uppercase shrink-0">${row.id}</span>
-                          <span class="text-xs font-bold text-slate-900 truncate">${row.name}</span>
+                          <span class="text-[10px] font-extrabold text-indigo-600 uppercase shrink-0">${esc(row.shortCode)}</span>
+                          <span class="text-xs font-bold text-slate-900 truncate">${esc(row.sc.item || row.name)}</span>
                           ${row.isMine ? `<span class="text-[9px] font-extrabold px-1.5 py-0.2 rounded bg-indigo-600 text-white shrink-0">Anda</span>` : ""}
                         </div>
                         <div class="text-[11px] text-slate-600 truncate mt-0.5">
-                          <span class="font-semibold ${row.sc.operatorId ? 'text-slate-800' : 'text-slate-400'}">${row.opName}</span>
-                          ${row.sc.item ? ` • <span class="text-slate-500">${row.sc.item}</span>` : ""}
+                          <span class="font-semibold ${row.sc.operatorId ? 'text-slate-800' : 'text-slate-400'}">${esc(row.opName)}</span>
+                          ${row.sc.instruction ? ` • <span class="text-rose-600 font-bold">${esc(row.sc.instruction)}</span>` : ""}
                         </div>
                       </div>
                       <span class="text-[10px] font-bold px-2 py-0.5 rounded-lg border shrink-0 ${badgeCls}">
-                        ${row.sc.status || "OFF"}
+                        ${esc(row.sc.status || "OFF")}
                       </span>
                     </div>
                   `;
@@ -933,7 +1396,7 @@
       `;
     }
 
-    // --- KOMPONEN TAMPILAN UTAMA ---
+    // --- HALAMAN LOGIN ---
     function renderLogin() {
       const rot = getRotationInfo(getLocalTodayStr());
       return `
@@ -959,10 +1422,10 @@
                 KETIK NAMA / ID
               </label>
               <input id="loginSearchInput" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
-                value="${state.loginSearch}" oninput="handleLoginInput(this.value)"
+                value="${esc(state.loginSearch)}" oninput="handleLoginInput(this.value)"
                 class="w-full px-4 py-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 transition" />
               <div id="loginErrorBox" class="${state.loginError ? '' : 'hidden'} text-xs font-semibold text-rose-600 px-1 pt-1">
-                ${state.loginError}
+                ${esc(state.loginError)}
               </div>
             </div>
 
@@ -975,17 +1438,17 @@
               <div class="bg-slate-50 p-2 rounded-xl border border-slate-100">
                 <div class="text-[10px] font-bold text-slate-400">PAGI</div>
                 <div class="text-xs font-extrabold text-slate-800">${rot.mapping.PAGI}</div>
-                <div class="text-[10px] font-semibold text-indigo-600">${rot.getCoordForShift("PAGI")}</div>
+                <div class="text-[10px] font-semibold text-indigo-600">${esc(rot.getCoordForShift("PAGI"))}</div>
               </div>
               <div class="bg-slate-50 p-2 rounded-xl border border-slate-100">
                 <div class="text-[10px] font-bold text-slate-400">SIANG</div>
                 <div class="text-xs font-extrabold text-slate-800">${rot.mapping.SIANG}</div>
-                <div class="text-[10px] font-semibold text-indigo-600">${rot.getCoordForShift("SIANG")}</div>
+                <div class="text-[10px] font-semibold text-indigo-600">${esc(rot.getCoordForShift("SIANG"))}</div>
               </div>
               <div class="bg-slate-50 p-2 rounded-xl border border-slate-100">
                 <div class="text-[10px] font-bold text-slate-400">MALAM</div>
                 <div class="text-xs font-extrabold text-slate-800">${rot.mapping.MALAM}</div>
-                <div class="text-[10px] font-semibold text-indigo-600">${rot.getCoordForShift("MALAM")}</div>
+                <div class="text-[10px] font-semibold text-indigo-600">${esc(rot.getCoordForShift("MALAM"))}</div>
               </div>
             </div>
           </form>
@@ -994,117 +1457,13 @@
     }
 
     function renderJadwal() {
-      // Jika akun adalah Operator, tampilkan layar khusus tugas Operator
       if (state.user && state.user.role === "Operator") {
         return renderOperatorDashboard();
       }
-
-      const rot = getRotationInfo(state.date);
-      const activeGroup = rot.getGroupForShift(state.shift);
-      const activeCoord = rot.getCoordForShift(state.shift);
-      const eligibleOps = getEligibleOperatorsForShift(state.date, state.shift);
-      const units = getCurrentUnits();
-      const relKey = getReleaseKey(state.division, state.shift, state.date);
-      const isReleased = !!(state.releases[relKey] && state.releases[relKey].released);
-      const isAdmin = state.user && state.user.role === "Admin";
-
-      return `
-        <div class="space-y-3">
-          <div class="bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200/80 space-y-3">
-            <!-- Pilih Divisi -->
-            <div class="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
-              ${["Sablon", "Cat Semprot", "ROTARI"].map(d => `
-                <button onclick="setFilter('division','${d}')"
-                  class="py-2 rounded-lg text-xs font-bold transition ${state.division === d ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
-                  ${d}
-                </button>
-              `).join("")}
-            </div>
-
-            <!-- Pilih Shift dengan label Grup Otomatis -->
-            <div class="grid grid-cols-3 gap-1.5">
-              ${["PAGI", "SIANG", "MALAM"].map(s => {
-                const grp = rot.getGroupForShift(s);
-                return `
-                  <button onclick="setFilter('shift','${s}')"
-                    class="py-2 px-1 rounded-xl text-xs font-bold border transition flex flex-col items-center ${state.shift === s ? 'bg-indigo-50 text-indigo-700 border-indigo-300' : 'bg-white text-slate-600 border-slate-200'}">
-                    <span>Shift ${s}</span>
-                    <span class="text-[10px] font-semibold opacity-80">${grp}</span>
-                  </button>
-                `;
-              }).join("")}
-            </div>
-
-            <!-- Tanggal & Info Hari Kerja + Koordinator Otomatis -->
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex-1 flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
-                <span class="text-xs font-extrabold text-indigo-600 shrink-0">${rot.dayName},</span>
-                <input type="date" value="${state.date}" onchange="setFilter('date', this.value)"
-                  class="w-full text-sm font-semibold text-slate-800 bg-transparent focus:outline-none" />
-              </div>
-              ${state.division === "Sablon" ? `
-                <select onchange="setFilter('sablonLine', this.value)"
-                  class="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 bg-slate-50 focus:outline-none focus:border-indigo-500">
-                  <option value="ALL" ${state.sablonLine === 'ALL' ? 'selected' : ''}>Semua (29)</option>
-                  <option value="Line A" ${state.sablonLine === 'Line A' ? 'selected' : ''}>Line A (10)</option>
-                  <option value="Line B" ${state.sablonLine === 'Line B' ? 'selected' : ''}>Line B (10)</option>
-                  <option value="Line C" ${state.sablonLine === 'Line C' ? 'selected' : ''}>Line C (9)</option>
-                </select>
-              ` : ""}
-            </div>
-
-            <!-- Banner Info Grup Aktif, Koordinator & Tombol Rilis Jadwal -->
-            <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 flex items-center justify-between gap-2">
-              <div>
-                <div class="text-xs font-extrabold text-slate-900">
-                  ${activeGroup} • Koord: <span class="text-indigo-600">${activeCoord}</span>
-                </div>
-                <div class="text-[11px] text-slate-500">
-                  ${eligibleOps.length} Operator tersedia • ${isReleased ? '<span class="text-emerald-600 font-bold">Sudah Dirilis</span>' : '<span class="text-amber-600 font-semibold">Draft</span>'}
-                </div>
-              </div>
-              ${isAdmin ? `
-                <button type="button" onclick="releaseSchedule()"
-                  class="px-3.5 py-2 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white text-xs font-bold shadow-xs shrink-0 transition">
-                  ${isReleased ? "Update & Rilis" : "Rilis Jadwal"}
-                </button>
-              ` : ""}
-            </div>
-
-            ${rot.isSunday ? `
-              <div class="bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl text-[11px] font-semibold text-amber-800">
-                Catatan: Hari Minggu adalah hari libur. Pergantian rotasi grup dimulai setiap hari Senin.
-              </div>
-            ` : ""}
-
-            ${state.division === "Cat Semprot" && isAdmin ? `
-              <div class="grid grid-cols-2 gap-2 pt-0.5">
-                <button onclick="createTenSpraySlots()"
-                  class="py-2.5 px-3 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">
-                  + Buat 10 Pos
-                </button>
-                <button onclick="addOneSpraySlot()"
-                  class="py-2.5 px-3 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 active:bg-indigo-100 text-xs font-bold transition">
-                  + Tambah 1 Pos
-                </button>
-              </div>
-            ` : ""}
-          </div>
-
-          ${state.division === "Sablon" ? renderSablonGrouped(units, eligibleOps, activeGroup) : units.length === 0 ? `
-            <div class="bg-white p-6 rounded-2xl border border-slate-200/80 text-center space-y-2 shadow-sm">
-              <div class="text-sm font-bold text-slate-700">Belum Ada Pos Cat Semprot</div>
-              <p class="text-xs text-slate-500">Tekan tombol <b>+ Buat 10 Pos</b> di atas untuk membuka slot kerja Shift ${state.shift} (${activeGroup}).</p>
-            </div>
-          ` : `
-            <div class="space-y-2">
-              ${units.map(u => renderUnitCard(u, eligibleOps, activeGroup)).join("")}
-            </div>
-          `}
-        </div>
-      `;
+      return renderMatrixSchedule();
     }
 
+    // --- HALAMAN REKAP HASIL ---
     function renderRekap() {
       const rot = getRotationInfo(state.date);
       const isOperator = state.user && state.user.role === "Operator";
@@ -1146,9 +1505,9 @@
             ` : filtered.map(l => `
               <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 flex items-center justify-between shadow-sm">
                 <div>
-                  <div class="text-[11px] font-bold text-indigo-600">${l.division} • Shift ${l.shift} (${l.group || "-"}) • ${l.unitName}</div>
-                  <div class="font-bold text-sm text-slate-900 mt-0.5">${l.item}</div>
-                  <div class="text-xs text-slate-500">Op: ${l.operatorName} (${l.operatorId})</div>
+                  <div class="text-[11px] font-bold text-indigo-600">${esc(l.division)} • Shift ${esc(l.shift)} (${esc(l.group || "-")}) • ${esc(l.unitName)}</div>
+                  <div class="font-bold text-sm text-slate-900 mt-0.5">${esc(l.item)}</div>
+                  <div class="text-xs text-slate-500">Op: ${esc(l.operatorName)} (${esc(l.operatorId)})</div>
                 </div>
                 <div class="text-right">
                   <div class="text-sm font-black text-emerald-600">OK: ${l.ok}</div>
@@ -1161,16 +1520,18 @@
       `;
     }
 
+    // --- HALAMAN DATA MASTER & TARGET ---
     function renderMaster() {
       const isAdmin = state.user && state.user.role === "Admin";
       const rot = getRotationInfo(state.date);
+      const staffLintas = state.operators.filter(o => o.role === "Admin" || o.role === "QC");
 
       return `
         <div class="space-y-3">
           <div class="grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200/80 shadow-sm">
             <button onclick="setFilter('masterSubTab','operators')"
               class="py-2 rounded-xl text-xs font-bold transition ${state.masterSubTab === 'operators' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600'}">
-              Database Grup & Operator
+              Database Grup & Tim
             </button>
             <button onclick="setFilter('masterSubTab','targets')"
               class="py-2 rounded-xl text-xs font-bold transition ${state.masterSubTab === 'targets' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600'}">
@@ -1179,7 +1540,6 @@
           </div>
 
           ${state.masterSubTab === "operators" ? `
-            <!-- Info Jadwal Rotasi Otomatis Minggu Ini -->
             <div class="bg-white p-3.5 rounded-2xl border border-indigo-200/80 shadow-sm space-y-2">
               <div class="flex items-center justify-between">
                 <span class="text-xs font-extrabold text-indigo-950 uppercase">Rotasi Minggu Ini</span>
@@ -1190,7 +1550,7 @@
                   <div class="bg-slate-50 p-2 rounded-xl border border-slate-200/70">
                     <div class="text-[10px] font-bold text-slate-400">SHIFT ${sh}</div>
                     <div class="text-xs font-black text-slate-900">${rot.getGroupForShift(sh)}</div>
-                    <div class="text-[10px] font-semibold text-indigo-600">Koord: ${rot.getCoordForShift(sh)}</div>
+                    <div class="text-[10px] font-semibold text-indigo-600">Koord: ${esc(rot.getCoordForShift(sh))}</div>
                   </div>
                 `).join("")}
               </div>
@@ -1198,33 +1558,60 @@
 
             ${isAdmin ? `
               <form onsubmit="addOperator(event)" class="bg-white p-4 rounded-2xl border border-slate-200/80 space-y-2.5 shadow-sm">
-                <h3 class="font-bold text-sm text-slate-900">Tambah ID Card Karyawan</h3>
+                <h3 class="font-bold text-sm text-slate-900">Tambah ID Card Karyawan / QC / Koord</h3>
                 <div class="grid grid-cols-2 gap-2">
-                  <input id="newOpId" required placeholder="ID (cth: OP-104)" class="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
+                  <input id="newOpId" required placeholder="ID (cth: OP-104 / QC-002)" class="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
                   <select id="newOpGroup" class="px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold bg-slate-50">
-                    <option value="GRUP A">GRUP A (Koord: ADITYA)</option>
-                    <option value="GRUP B">GRUP B (Koord: KHOIRUL)</option>
-                    <option value="GRUP C">GRUP C (Koord: MUKTI)</option>
+                    <option value="GRUP A">GRUP A (ADITYA)</option>
+                    <option value="GRUP B">GRUP B (KHOIRUL)</option>
+                    <option value="GRUP C">GRUP C (MUKTI)</option>
                   </select>
                 </div>
                 <div class="grid grid-cols-2 gap-2">
                   <input id="newOpName" required placeholder="Nama Lengkap" class="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
                   <select id="newOpRole" class="px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold bg-slate-50">
                     <option value="Operator">Operator</option>
+                    <option value="QC">QC (Isi Operator)</option>
                     <option value="Koordinator">Koordinator</option>
                     <option value="Admin">Admin</option>
                   </select>
                 </div>
                 <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 active:bg-indigo-700 text-white text-xs font-bold shadow-sm">
-                  Simpan Karyawan
+                  Simpan Data
                 </button>
               </form>
             ` : `
               <div class="bg-amber-50 border border-amber-200 px-3.5 py-2.5 rounded-2xl text-xs font-medium text-amber-800">
-                Mode Lihat Saja: Hanya akun Admin yang dapat mengubah database karyawan.
+                Mode Lihat Saja: Hanya akun Admin yang dapat menambah atau menghapus data karyawan.
               </div>
             `}
 
+            <!-- Daftar Admin & QC -->
+            <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-2 shadow-sm">
+              <div class="font-extrabold text-xs uppercase text-slate-700">Admin & Tim QC (Lintas Shift)</div>
+              <div class="divide-y divide-slate-100">
+                ${staffLintas.map(o => `
+                  <div class="py-2 flex items-center justify-between gap-2">
+                    <div>
+                      <div class="font-bold text-sm text-slate-900">${esc(o.id)} — ${esc(o.name)}</div>
+                      <div class="text-xs text-indigo-600 font-semibold">${esc(o.role)} • Akses Edit Jadwal</div>
+                    </div>
+                    ${isAdmin && o.id !== "ADM-001" ? `
+                      ${state.confirmDeleteOp === o.id ? `
+                        <div class="flex items-center gap-1">
+                          <button type="button" onclick="confirmDeleteOperatorAction()" class="text-[11px] bg-rose-600 text-white font-bold px-2.5 py-1 rounded-lg">Ya, Hapus</button>
+                          <button type="button" onclick="cancelDeleteOperator()" class="text-[11px] bg-slate-100 text-slate-600 font-bold px-2 py-1 rounded-lg">Batal</button>
+                        </div>
+                      ` : `
+                        <button type="button" onclick="askDeleteOperator('${o.id}')" class="text-xs text-rose-600 font-bold px-2.5 py-1 rounded-lg hover:bg-rose-50">Hapus</button>
+                      `}
+                    ` : ""}
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+
+            <!-- Daftar Grup A, B, C -->
             ${["GRUP A", "GRUP B", "GRUP C"].map(grp => {
               const list = state.operators.filter(o => o.group === grp);
               const shiftNow = rot.getShiftForGroup(grp);
@@ -1232,15 +1619,15 @@
               return `
                 <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-2 shadow-sm">
                   <div class="flex items-center justify-between">
-                    <div class="font-extrabold text-xs uppercase text-indigo-600">${grp} • Koord: ${coordNow}</div>
+                    <div class="font-extrabold text-xs uppercase text-indigo-600">${grp} • Koord: ${esc(coordNow)}</div>
                     <span class="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700">Minggu Ini: Shift ${shiftNow}</span>
                   </div>
                   <div class="divide-y divide-slate-100">
                     ${list.map(o => `
                       <div class="py-2 flex items-center justify-between gap-2">
                         <div>
-                          <div class="font-bold text-sm text-slate-900">${o.id} — ${o.name}</div>
-                          <div class="text-xs text-slate-500">${o.role} • Lintas Divisi</div>
+                          <div class="font-bold text-sm text-slate-900">${esc(o.id)} — ${esc(o.name)}</div>
+                          <div class="text-xs text-slate-500">${esc(o.role)} • Lintas Divisi</div>
                         </div>
                         ${isAdmin ? `
                           ${state.confirmDeleteOp === o.id ? `
@@ -1286,8 +1673,8 @@
               ` : state.targets.map(t => `
                 <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 flex items-center justify-between shadow-sm">
                   <div>
-                    <span class="text-[11px] font-bold text-indigo-600">${t.division}</span>
-                    <div class="font-bold text-sm text-slate-900">${t.item}</div>
+                    <span class="text-[11px] font-bold text-indigo-600">${esc(t.division)}</span>
+                    <div class="font-bold text-sm text-slate-900">${esc(t.item)}</div>
                   </div>
                   <div class="font-black text-sm text-slate-900 bg-slate-100 px-3 py-1 rounded-xl">${t.qty.toLocaleString("id-ID")} pcs</div>
                 </div>
@@ -1298,19 +1685,20 @@
       `;
     }
 
+    // --- MODAL INPUT HASIL PRODUKSI ---
     function renderModal() {
       if (!state.inputModal) return "";
       const m = state.inputModal;
       const isOperator = state.user && state.user.role === "Operator";
-      const eligibleOps = getEligibleOperatorsForShift(state.date, m.shift);
+      const eligibleOps = getEligibleOperatorsForShift(state.date, m.shift, true);
 
       return `
         <div class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <form onsubmit="saveOutputLog(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl border border-slate-100">
             <div class="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <div class="text-xs font-bold text-indigo-600">${m.division} • Shift ${m.shift}</div>
-                <h3 class="font-black text-base text-slate-900">${m.unitName}</h3>
+                <div class="text-xs font-bold text-indigo-600">${esc(m.division)} • Shift ${esc(m.shift)}</div>
+                <h3 class="font-black text-base text-slate-900">${esc(m.unitName)}</h3>
               </div>
               <button type="button" onclick="closeOutputModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold flex items-center justify-center">✕</button>
             </div>
@@ -1319,21 +1707,21 @@
               <label class="block text-xs font-bold text-slate-600 mb-1">ID & Nama Operator</label>
               ${isOperator ? `
                 <div class="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 text-sm font-bold text-indigo-950 flex items-center justify-between">
-                  <span>${state.user.id} — ${state.user.name}</span>
+                  <span>${esc(state.user.id)} — ${esc(state.user.name)}</span>
                   <span class="text-[10px] uppercase px-2 py-0.5 rounded bg-indigo-600 text-white">Terkunci</span>
                 </div>
               ` : `
                 <select onchange="state.inputModal.operatorId = this.value" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-slate-50">
                   <option value="">-- Pilih Operator --</option>
-                  ${eligibleOps.map(o => `<option value="${o.id}" ${m.operatorId === o.id ? 'selected' : ''}>${o.id} - ${o.name}</option>`).join("")}
+                  ${eligibleOps.map(o => `<option value="${o.id}" ${m.operatorId === o.id ? 'selected' : ''}>${esc(o.id)} - ${esc(o.name)} (${o.group})</option>`).join("")}
                 </select>
               `}
             </div>
 
             <div>
               <label class="block text-xs font-bold text-slate-600 mb-1">Nama Item</label>
-              <input type="text" required value="${m.item}" oninput="state.inputModal.item = this.value"
-                placeholder="Nama produk..." class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm" />
+              <input type="text" required value="${esc(m.item)}" oninput="state.inputModal.item = this.value"
+                placeholder="Nama produk..." class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm uppercase" />
             </div>
 
             <div class="grid grid-cols-2 gap-2.5">
@@ -1365,22 +1753,21 @@
       }
       root.innerHTML = `
         <div class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-xs">
-          <!-- Bilah Hari & Jam Real-Time -->
           <div class="bg-slate-900 text-white px-4 py-1.5">
-            <div class="max-w-md mx-auto flex items-center justify-between text-[11px]">
+            <div class="max-w-3xl mx-auto flex items-center justify-between text-[11px]">
               <span id="liveClockHeader" class="font-bold tracking-wide text-indigo-300">${formatLiveDateTime()}</span>
               <span class="font-semibold text-slate-400">Rotasi Mingguan</span>
             </div>
           </div>
 
-          <header class="max-w-md mx-auto px-4 py-2.5 flex items-center justify-between">
+          <header class="max-w-3xl mx-auto px-4 py-2.5 flex items-center justify-between">
             <div class="flex items-center gap-2.5">
               <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-black text-base shadow-xs">
                 P
               </div>
               <div>
                 <div class="font-black text-base tracking-tight text-slate-900 leading-tight">PRINTING</div>
-                <div class="text-[11px] font-medium text-slate-500 leading-tight">${state.user.name} (${state.user.id}) • ${state.user.role}</div>
+                <div class="text-[11px] font-medium text-slate-500 leading-tight">${esc(state.user.name)} (${esc(state.user.id)}) • ${esc(state.user.role)}</div>
               </div>
             </div>
             <button onclick="logout()"
@@ -1389,7 +1776,7 @@
             </button>
           </header>
 
-          <nav class="max-w-md mx-auto px-3.5 pb-2.5">
+          <nav class="max-w-3xl mx-auto px-3.5 pb-2.5">
             <div class="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
               <button onclick="setFilter('activeTab','jadwal')"
                 class="flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition ${state.activeTab === 'jadwal' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
@@ -1418,15 +1805,16 @@
           </nav>
         </div>
 
-        <main class="max-w-md mx-auto p-3.5">
+        <main class="max-w-3xl mx-auto p-3.5">
           ${state.activeTab === "jadwal" ? renderJadwal() : state.activeTab === "rekap" ? renderRekap() : renderMaster()}
         </main>
+        ${renderCellModal()}
+        ${renderSetupModal()}
         ${renderModal()}
         <div id="toastContainer"></div>
       `;
     }
 
-    // Pembaruan Jam Detik-per-Detik tanpa mengganggu input keyboard
     setInterval(() => {
       const txt = formatLiveDateTime();
       const hEl = document.getElementById("liveClockHeader");
