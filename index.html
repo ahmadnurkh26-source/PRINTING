@@ -1496,7 +1496,7 @@
           </div>
 
           <div class="flex items-center justify-between px-1">
-            <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-700">Tugas Anda Hari Ini (${myTasks.length})</h2>
+            <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-700">Jadwal Mesin Anda Hari Ini (${myTasks.length})</h2>
             <span class="text-[11px] font-semibold text-[#0095f6]">ID: ${esc(state.user.id)}</span>
           </div>
 
@@ -1510,7 +1510,7 @@
               <div class="w-12 h-12 rounded-full bg-[#fafafa] border border-slate-200 flex items-center justify-center mx-auto text-slate-400 font-bold">
                 ✓
               </div>
-              <div class="text-sm font-bold text-slate-800">Belum Ada Jadwal Tugas Pribadi</div>
+              <div class="text-sm font-bold text-slate-800">Belum Ada Penempatan Mesin</div>
               <p class="text-xs text-slate-500">Admin / QC belum merilis penempatan mesin untuk <b>${esc(state.user.name)}</b> pada tanggal <b>${state.date}</b>.</p>
             </div>
           ` : myTasks.map(t => `
@@ -1555,8 +1555,9 @@
     }
 
     function renderOperatorGlobalSchedule(rot) {
-      const globalGroup = rot.getGroupForShift(state.shift);
-      const globalCoord = rot.getCoordForShift(state.shift);
+      const myGroup = state.user.group || "GRUP A";
+      const myShift = rot.getShiftForGroup(myGroup);
+      const globalCoord = rot.getCoordForShift(myShift);
       const allUnits = state.division === "Sablon"
         ? SABLON_MACHINES
         : state.division === "ROTARI"
@@ -1567,7 +1568,7 @@
       const userNickNorm = (state.user.nickname || "").trim().toLowerCase();
       const userIdNorm = (state.user.id || "").trim().toLowerCase();
       const enrichedUnits = allUnits.map(u => {
-        const key = getScheduleKey(state.division, state.shift, state.date, u.id);
+        const key = getScheduleKey(state.division, myShift, state.date, u.id);
         const sc = state.schedules[key] || { operatorId: "", operatorNameRaw: "", item: "", instruction: "", status: "OFF" };
         const opObj = sc.operatorId ? state.operators.find(o => o.id === sc.operatorId) : null;
         const resolvedOpName = opObj ? opObj.name : (sc.operatorNameRaw || sc.operatorId || "Kosong");
@@ -1593,7 +1594,7 @@
           <div class="flex items-center justify-between px-1">
             <div>
               <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-700">Jadwal Global (${esc(state.division)})</h2>
-              <p class="text-[11px] text-slate-400">Ganti divisi lewat ikon lingkaran di atas</p>
+              <p class="text-[11px] text-slate-400">Khusus Shift ${myShift} (${myGroup})</p>
             </div>
             <div class="flex bg-[#efefef] p-0.5 rounded-full text-[11px] font-bold">
               <button type="button" onclick="setFilter('opGlobalFilter','SCHEDULED')"
@@ -1608,17 +1609,8 @@
           </div>
 
           <div class="bg-white p-3 rounded-2xl border border-[#dbdbdb]/80 space-y-2.5">
-            <div class="grid grid-cols-3 gap-1.5">
-              ${["PAGI", "SIANG", "MALAM"].map(s => `
-                <button type="button" onclick="setFilter('shift','${s}')"
-                  class="py-1.5 px-1 rounded-xl text-[11px] font-bold transition ${state.shift === s ? 'ig-btn-primary' : 'ig-btn-secondary'}">
-                  ${s} (${rot.getGroupForShift(s).replace("GRUP ", "")})
-                </button>
-              `).join("")}
-            </div>
-
-            <div class="flex items-center justify-between text-[11px] text-slate-500 px-1 pt-0.5 border-t border-slate-100">
-              <span>${globalGroup} • Koord: <b class="text-slate-800">${esc(globalCoord)}</b></span>
+            <div class="flex items-center justify-between text-[11px] text-slate-500 px-1 pb-1.5 border-b border-slate-100">
+              <span>Shift <b class="text-slate-800">${myShift}</b> (${myGroup}) • Koord: <b class="text-slate-800">${esc(globalCoord)}</b></span>
               <span>${displayedUnits.length} Unit</span>
             </div>
 
@@ -2134,31 +2126,48 @@
       const todayLogs = state.logs.filter(l => l.date === state.date);
       const userIdNorm = (state.user.id || "").trim().toLowerCase();
 
-      let stat1Val = 0, stat1Label = "Terjadwal";
-      let stat2Val = 0, stat2Label = "Butuh Op";
-      let stat3Val = 0, stat3Label = "Total OK";
+      let stat1Text = "0", stat1Label = "Terjadwal", stat1Color = "text-slate-900";
+      let stat2Text = "0", stat2Label = "Butuh Op", stat2Color = "text-slate-900";
+      let stat3Text = "0", stat3Label = "Total OK", stat3Color = "text-emerald-600";
 
       if (isOperator) {
         const mySchedules = Object.values(state.schedules).filter(sc =>
           sc.date === state.date && sc.operatorId && sc.operatorId.trim().toLowerCase() === userIdNorm
         );
         const myLogs = todayLogs.filter(l => l.operatorId && l.operatorId.trim().toLowerCase() === userIdNorm);
-        stat1Val = mySchedules.length;
+        const totalGood = myLogs.reduce((s, l) => s + (l.ok || 0), 0);
+        const totalReject = myLogs.reduce((s, l) => s + (l.ng || 0), 0);
+
+        stat1Text = String(mySchedules.length);
         stat1Label = "Tugas";
-        stat2Val = myLogs.reduce((s, l) => s + (l.ok || 0), 0);
+        stat1Color = "text-slate-900";
+
+        stat2Text = totalGood.toLocaleString("id-ID");
         stat2Label = "Hasil OK";
-        stat3Val = myLogs.reduce((s, l) => s + (l.ng || 0), 0);
+        stat2Color = "text-emerald-600";
+
+        stat3Text = totalReject.toLocaleString("id-ID");
         stat3Label = "Hasil NG";
+        stat3Color = totalReject > 0 ? "text-rose-500" : "text-slate-900";
       } else {
         const divSchedules = Object.values(state.schedules).filter(sc =>
           sc.date === state.date && sc.division === state.division && (sc.item || sc.operatorId || sc.operatorNameRaw)
         );
-        stat1Val = divSchedules.length;
+        const missingOp = divSchedules.filter(sc => sc.item && !sc.operatorId && !sc.operatorNameRaw).length;
+        const divLogs = todayLogs.filter(l => l.division === state.division);
+        const totalGood = divLogs.reduce((s, l) => s + (l.ok || 0), 0);
+
+        stat1Text = String(divSchedules.length);
         stat1Label = "Terjadwal";
-        stat2Val = divSchedules.filter(sc => sc.item && !sc.operatorId && !sc.operatorNameRaw).length;
+        stat1Color = "text-slate-900";
+
+        stat2Text = String(missingOp);
         stat2Label = "Butuh Op";
-        stat3Val = todayLogs.reduce((s, l) => s + (l.ok || 0), 0);
+        stat2Color = missingOp > 0 ? "text-amber-600" : "text-slate-900";
+
+        stat3Text = totalGood.toLocaleString("id-ID");
         stat3Label = "Total OK";
+        stat3Color = "text-emerald-600";
       }
 
       const allReleased = shifts.every(sh => {
@@ -2187,11 +2196,11 @@
       return `
         <div class="bg-white border-b border-[#dbdbdb]/80">
           <div class="max-w-3xl mx-auto px-4 pt-3.5 pb-3 space-y-3">
-            <!-- Baris 1 IG Profile: Avatar Gradient Ring + 3 Kolom Statistik -->
+            <!-- Baris 1 IG Profile: Avatar di Kiri + 3 Kolom Statistik di Kanan -->
             <div class="flex items-center gap-4">
-              <div class="w-16 h-16 rounded-full ig-story-ring p-[2.5px] shrink-0">
+              <div class="w-16 h-16 sm:w-20 sm:h-20 rounded-full ig-story-ring p-[2.5px] shrink-0">
                 <div class="w-full h-full rounded-full bg-white p-[2px]">
-                  <div class="w-full h-full rounded-full bg-slate-900 text-white flex items-center justify-center font-black text-lg tracking-tight">
+                  <div class="w-full h-full rounded-full bg-slate-900 text-white flex items-center justify-center font-black text-lg sm:text-xl tracking-tight">
                     ${getInitials(state.user.name)}
                   </div>
                 </div>
@@ -2199,32 +2208,31 @@
 
               <div class="flex-1 grid grid-cols-3 text-center">
                 <div>
-                  <div class="text-base font-extrabold text-slate-900 leading-tight">${stat1Val}</div>
+                  <div class="text-base sm:text-lg font-extrabold ${stat1Color} leading-tight">${stat1Text}</div>
                   <div class="text-[11px] font-medium text-slate-500">${stat1Label}</div>
                 </div>
                 <div>
-                  <div class="text-base font-extrabold ${stat2Val > 0 && !isOperator ? 'text-amber-600' : 'text-slate-900'} leading-tight">${stat2Val}</div>
+                  <div class="text-base sm:text-lg font-extrabold ${stat2Color} leading-tight">${stat2Text}</div>
                   <div class="text-[11px] font-medium text-slate-500">${stat2Label}</div>
                 </div>
                 <div>
-                  <div class="text-base font-extrabold text-emerald-600 leading-tight">${stat3Val.toLocaleString("id-ID")}</div>
+                  <div class="text-base sm:text-lg font-extrabold ${stat3Color} leading-tight">${stat3Text}</div>
                   <div class="text-[11px] font-medium text-slate-500">${stat3Label}</div>
                 </div>
               </div>
             </div>
 
-            <!-- Baris 2 IG Profile: Nama, Role Badge & Bio Shift -->
+            <!-- Baris 2 IG Profile: Bio Nama & Status Karyawan -->
             <div class="space-y-0.5">
               <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="text-xs font-extrabold text-slate-900">${esc(state.user.name)}</span>
-                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#efefef] text-slate-700">${esc(state.user.role)}</span>
-                <span class="text-[10px] font-semibold text-slate-400">• ${esc(state.user.id)}</span>
+                <span class="text-sm font-extrabold text-slate-900">${esc(state.user.name)}</span>
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-[#0095f6]">${esc(state.user.role)}</span>
               </div>
               <div class="text-xs text-slate-600">
-                ${myGroup} • Shift <b class="text-slate-800">${activeShift}</b> (Koord: ${esc(coordName)})
+                <b class="text-slate-800">${myGroup}</b> • Shift <b class="text-slate-800">${activeShift}</b> • ID: <span class="font-mono text-slate-500">${esc(state.user.id)}</span>
               </div>
-              <div class="text-[11px] font-medium text-[#0095f6]">
-                Periode ${rot.periodLabel}
+              <div class="text-xs font-semibold text-[#0095f6]">
+                Koord: ${esc(coordName)} • ${rot.periodLabel}
               </div>
             </div>
 
@@ -2244,11 +2252,11 @@
               <div class="grid grid-cols-2 gap-2">
                 <button type="button" onclick="setFilter('activeTab','jadwal')"
                   class="py-2 rounded-xl ig-btn-primary text-xs font-bold transition">
-                  Tugas Saya (${stat1Val})
+                  Jadwal Mesin (${stat1Text})
                 </button>
                 <button type="button" onclick="setFilter('activeTab','rekap')"
                   class="py-2 rounded-xl ig-btn-secondary text-xs font-bold transition">
-                  Riwayat Hasil
+                  Riwayat Output
                 </button>
               </div>
             `}
@@ -2323,7 +2331,7 @@
               <svg class="w-6 h-6 shrink-0" fill="none" stroke="currentColor" stroke-width="${state.activeTab === 'jadwal' ? '2.4' : '1.8'}" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/>
               </svg>
-              <span class="text-[10px]">${state.user.role === "Operator" ? "Tugas Saya" : "Jadwal"}</span>
+              <span class="text-[10px]">Jadwal</span>
             </button>
 
             <button type="button" onclick="setFilter('activeTab','rekap')"
