@@ -243,6 +243,9 @@
       targets: [],
       syncMeta: null,
       masterSubTab: "operators",
+      opSearch: "",
+      opGroupFilter: "ALL",
+      showAddOpForm: false,
       cellModal: null,
       setupModal: null,
       inputModal: null,
@@ -452,11 +455,19 @@
 
     window.setFilter = (key, val) => {
       state[key] = val;
-      if (key === "date" && state.user && (state.user.role === "Operator" || state.user.role === "Koordinator") && state.user.group) {
-        const rot = getRotationInfo(val);
-        state.shift = rot.getShiftForGroup(state.user.group);
-      }
       render();
+    };
+
+    // Pencarian cepat karyawan di tab Database Grup & Tim tanpa kehilangan fokus ketikan
+    window.handleOpSearch = (val) => {
+      state.opSearch = val;
+      render();
+      const inp = document.getElementById("opSearchInput");
+      if (inp) {
+        inp.focus();
+        const len = inp.value.length;
+        inp.setSelectionRange(len, len);
+      }
     };
 
     window.stepDate = (delta) => {
@@ -1856,214 +1867,280 @@
             ` : ""}
           </div>
 
-          <div class="grid grid-cols-2 gap-2.5">
-            <div class="bg-white border border-emerald-200 p-4 rounded-2xl shadow-sm">
-              <div class="text-[11px] text-emerald-600 font-bold uppercase">${isOperator ? "Hasil OK Anda" : "Total Hasil OK"} (${okRate}%)</div>
-              <div class="text-2xl font-black text-slate-900 mt-1">${totalOk.toLocaleString("id-ID")} <span class="text-xs font-semibold text-slate-400">pcs</span></div>
+          <div class="grid grid-cols-3 gap-2">
+            <div class="bg-emerald-50 border border-emerald-200/90 p-3 rounded-2xl text-center">
+              <div class="text-[10px] font-extrabold uppercase text-emerald-700">Total OK</div>
+              <div class="text-lg font-black text-emerald-900 mt-0.5">${totalOk.toLocaleString("id-ID")}</div>
             </div>
-            <div class="bg-white border border-rose-200 p-4 rounded-2xl shadow-sm">
-              <div class="text-[11px] text-rose-600 font-bold uppercase">${isOperator ? "Hasil NG Anda" : "Total NG"}</div>
-              <div class="text-2xl font-black text-slate-900 mt-1">${totalNg.toLocaleString("id-ID")} <span class="text-xs font-semibold text-slate-400">pcs</span></div>
+            <div class="bg-rose-50 border border-rose-200/90 p-3 rounded-2xl text-center">
+              <div class="text-[10px] font-extrabold uppercase text-rose-700">Total NG</div>
+              <div class="text-lg font-black text-rose-900 mt-0.5">${totalNg.toLocaleString("id-ID")}</div>
+            </div>
+            <div class="bg-indigo-50 border border-indigo-200/90 p-3 rounded-2xl text-center">
+              <div class="text-[10px] font-extrabold uppercase text-indigo-700">Kualitas OK</div>
+              <div class="text-lg font-black text-indigo-900 mt-0.5">${okRate}%</div>
             </div>
           </div>
 
-          <div class="space-y-2">
+          <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div class="bg-slate-50 px-3.5 py-2 border-b border-slate-200/80 flex items-center justify-between">
+              <span class="text-xs font-extrabold uppercase text-slate-700">Riwayat Input Produksi</span>
+              <span class="text-[11px] font-bold text-indigo-600">${filtered.length} Laporan</span>
+            </div>
+
             ${filtered.length === 0 ? `
-              <div class="bg-white p-6 rounded-2xl text-center text-sm text-slate-500 border border-slate-200/80 shadow-sm">
-                Belum ada laporan hasil pada tanggal ini.
+              <div class="p-6 text-center space-y-1">
+                <div class="text-xs font-bold text-slate-600">Belum ada laporan hasil produksi</div>
+                <p class="text-[11px] text-slate-400">Data hasil OK & NG yang diinput operator pada tanggal ${state.date} akan muncul otomatis di sini.</p>
               </div>
-            ` : filtered.map(l => {
-              const tgt = state.targets.find(t => t.division === l.division && t.item.trim().toLowerCase() === (l.item || "").trim().toLowerCase());
-              const pct = tgt && tgt.qty > 0 ? Math.round(((l.ok || 0) / tgt.qty) * 100) : null;
-              return `
-                <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 flex items-center justify-between gap-2 shadow-sm">
-                  <div class="min-w-0">
-                    <div class="text-[11px] font-bold text-indigo-600">${esc(l.division)} • Shift ${esc(l.shift)} (${esc(l.group || "-")}) • ${esc(l.unitName)}</div>
-                    <div class="font-bold text-sm text-slate-900 mt-0.5 truncate">${esc(l.item)}</div>
-                    <div class="text-xs text-slate-500">Op: ${esc(l.operatorName)} (${esc(l.operatorId)})</div>
-                    ${l.note ? `<div class="text-[11px] text-amber-700 font-medium mt-0.5">Catatan: ${esc(l.note)}</div>` : ""}
-                    ${pct !== null ? `<div class="text-[10px] font-extrabold text-indigo-600 mt-0.5">Target: ${tgt.qty.toLocaleString("id-ID")} pcs (${pct}%)</div>` : ""}
-                  </div>
-                  <div class="text-right shrink-0">
-                    <div class="text-sm font-black text-emerald-600">OK: ${l.ok}</div>
-                    <div class="text-xs font-bold text-rose-600">NG: ${l.ng}</div>
-                  </div>
-                </div>
-              `;
-            }).join("")}
+            ` : `
+              <div class="divide-y divide-slate-100">
+                ${filtered.map(l => {
+                  const targetObj = state.targets.find(t => t.division === l.division && t.item.trim().toLowerCase() === (l.item || "").trim().toLowerCase());
+                  const targetPct = targetObj && targetObj.qty > 0 ? Math.round(((l.ok || 0) / targetObj.qty) * 100) : null;
+                  return `
+                    <div class="p-3 space-y-1.5">
+                      <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                          <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">${esc(l.division)}</span>
+                            <span class="text-[10px] font-bold text-slate-500">Shift ${esc(l.shift)} • ${esc(l.unitName)}</span>
+                          </div>
+                          <div class="text-xs font-black text-slate-900 uppercase mt-1 truncate">${esc(l.item)}</div>
+                          <div class="text-[11px] font-semibold text-slate-600">${esc(l.operatorName)} <span class="text-slate-400">(${esc(l.operatorId)})</span></div>
+                        </div>
+                        <div class="text-right shrink-0">
+                          <div class="text-xs font-black text-emerald-700">OK: ${(l.ok || 0).toLocaleString("id-ID")}</div>
+                          <div class="text-[11px] font-bold text-rose-600">NG: ${(l.ng || 0).toLocaleString("id-ID")}</div>
+                          ${targetPct !== null ? `<div class="text-[10px] font-extrabold text-indigo-600 mt-0.5">Target: ${targetPct}%</div>` : ""}
+                        </div>
+                      </div>
+                      ${l.note ? `
+                        <div class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg">
+                          Catatan: ${esc(l.note)}
+                        </div>
+                      ` : ""}
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            `}
           </div>
         </div>
       `;
     }
 
-    // --- HALAMAN DATA MASTER & TARGET ---
+    // --- HALAMAN DATA MASTER & TARGET (TAMPILAN RINGKAS & PADAT) ---
     function renderMaster() {
       const isAdmin = state.user && state.user.role === "Admin";
       const rot = getRotationInfo(state.date);
-      const staffLintas = state.operators.filter(o => o.role === "Admin" || o.role === "QC");
+      const q = (state.opSearch || "").trim().toLowerCase();
+
+      // Filter karyawan berdasarkan kata kunci pencarian (ID, Nama, atau Panggilan)
+      const matchesQuery = (o) => {
+        if (!q) return true;
+        return (
+          (o.id || "").toLowerCase().includes(q) ||
+          (o.name || "").toLowerCase().includes(q) ||
+          (o.nickname || "").toLowerCase().includes(q)
+        );
+      };
+
+      const staffLintas = state.operators.filter(o => (o.role === "Admin" || o.role === "QC") && matchesQuery(o));
+      const totalMatched = state.operators.filter(matchesQuery).length;
+
+      // Helper baris ringkas 1-line per karyawan
+      const renderCompactPersonRow = (o, showGroupPill = false) => {
+        const isCoreAdmin = o.id === "ADM-001";
+        const roleBadge = o.role !== "Operator"
+          ? `<span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">${esc(o.role)}</span>`
+          : "";
+        const nickBadge = o.nickname
+          ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 shrink-0">${esc(o.nickname)}</span>`
+          : "";
+        const grpBadge = showGroupPill && o.group && o.group !== "ALL"
+          ? `<span class="text-[9px] font-bold text-slate-400 shrink-0">${esc(o.group.replace("GRUP ", "G-"))}</span>`
+          : "";
+
+        return `
+          <div class="py-1.5 px-2.5 flex items-center justify-between gap-2 hover:bg-slate-50/80">
+            <div class="min-w-0 flex items-center gap-1.5 flex-wrap">
+              <span class="text-[10px] font-mono font-bold text-slate-400 shrink-0">${esc(o.id)}</span>
+              <span class="text-xs font-bold text-slate-900 truncate">${esc(o.name)}</span>
+              ${nickBadge}
+              ${roleBadge}
+              ${grpBadge}
+            </div>
+            ${isAdmin ? `
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" onclick="openEditOpModal('${o.id}')"
+                  class="text-[11px] text-indigo-600 font-bold px-2 py-0.5 rounded-md bg-indigo-50/70 hover:bg-indigo-100">
+                  Edit
+                </button>
+                ${!isCoreAdmin ? `
+                  ${state.confirmDeleteOp === o.id ? `
+                    <button type="button" onclick="confirmDeleteOperatorAction()" class="text-[10px] bg-rose-600 text-white font-bold px-1.5 py-0.5 rounded">Ya</button>
+                    <button type="button" onclick="cancelDeleteOperator()" class="text-[10px] bg-slate-200 text-slate-700 font-bold px-1.5 py-0.5 rounded">Batal</button>
+                  ` : `
+                    <button type="button" onclick="askDeleteOperator('${o.id}')"
+                      class="text-[11px] text-rose-600 font-bold px-1.5 py-0.5 rounded-md hover:bg-rose-50" title="Hapus">
+                      ✕
+                    </button>
+                  `}
+                ` : ""}
+              </div>
+            ` : ""}
+          </div>
+        `;
+      };
+
+      const groupSections = [
+        { key: "INTI", label: "Tim Inti (Admin & QC)", sub: "Lintas Shift", list: staffLintas },
+        ...["GRUP A", "GRUP B", "GRUP C"].map(grp => {
+          const shiftNow = rot.getShiftForGroup(grp);
+          const coordNow = rot.getCoordForShift(shiftNow);
+          return {
+            key: grp,
+            label: `${grp} • Koord: ${coordNow}`,
+            sub: `Shift ${shiftNow}`,
+            list: state.operators.filter(o => o.group === grp && matchesQuery(o))
+          };
+        })
+      ].filter(sec => state.opGroupFilter === "ALL" || state.opGroupFilter === sec.key);
 
       return `
-        <div class="space-y-3">
-          <div class="grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200/80 shadow-sm">
+        <div class="space-y-2.5">
+          <div class="grid grid-cols-2 gap-1 bg-white p-1 rounded-xl border border-slate-200/80 shadow-xs">
             <button type="button" onclick="setFilter('masterSubTab','operators')"
-              class="py-2 rounded-xl text-xs font-bold transition ${state.masterSubTab === 'operators' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600'}">
-              Database Grup & Tim
+              class="py-1.5 rounded-lg text-xs font-bold transition ${state.masterSubTab === 'operators' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600'}">
+              Database Grup & Tim (${state.operators.length})
             </button>
             <button type="button" onclick="setFilter('masterSubTab','targets')"
-              class="py-2 rounded-xl text-xs font-bold transition ${state.masterSubTab === 'targets' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600'}">
-              Daftar Target
+              class="py-1.5 rounded-lg text-xs font-bold transition ${state.masterSubTab === 'targets' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600'}">
+              Daftar Target (${state.targets.length})
             </button>
           </div>
 
           ${state.masterSubTab === "operators" ? `
-            <div class="bg-white p-3.5 rounded-2xl border border-indigo-200/80 shadow-sm space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-extrabold text-indigo-950 uppercase">Rotasi Minggu Ini</span>
-                <span class="text-[11px] font-bold text-indigo-600">${rot.periodLabel}</span>
-              </div>
-              <div class="grid grid-cols-3 gap-1.5 text-center">
-                ${["PAGI", "SIANG", "MALAM"].map(sh => `
-                  <div class="bg-slate-50 p-2 rounded-xl border border-slate-200/70">
-                    <div class="text-[10px] font-bold text-slate-400">SHIFT ${sh}</div>
-                    <div class="text-xs font-black text-slate-900">${rot.getGroupForShift(sh)}</div>
-                    <div class="text-[10px] font-semibold text-indigo-600">Koord: ${esc(rot.getCoordForShift(sh))}</div>
-                  </div>
-                `).join("")}
+            <!-- Strip Info Rotasi Ringkas 1 Baris -->
+            <div class="bg-indigo-50/80 border border-indigo-200/80 px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-[11px]">
+              <span class="font-extrabold text-indigo-950 shrink-0">Rotasi:</span>
+              <div class="flex items-center gap-2 font-bold text-indigo-800 truncate">
+                <span>Pagi: <b>${rot.mapping.PAGI.replace("GRUP ", "")}</b></span>
+                <span>•</span>
+                <span>Siang: <b>${rot.mapping.SIANG.replace("GRUP ", "")}</b></span>
+                <span>•</span>
+                <span>Malam: <b>${rot.mapping.MALAM.replace("GRUP ", "")}</b></span>
               </div>
             </div>
 
-            ${isAdmin ? `
-              <form onsubmit="addOperator(event)" class="bg-white p-4 rounded-2xl border border-slate-200/80 space-y-2.5 shadow-sm">
-                <h3 class="font-bold text-sm text-slate-900">Tambah ID Card Karyawan / QC / Koord</h3>
-                <div class="grid grid-cols-2 gap-2">
-                  <input id="newOpId" required placeholder="ID (cth: OP-104)" class="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
-                  <select id="newOpGroup" class="px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold bg-slate-50">
-                    <option value="GRUP A">GRUP A (ADITYA)</option>
-                    <option value="GRUP B">GRUP B (KHOIRUL)</option>
-                    <option value="GRUP C">GRUP C (MUKTI)</option>
-                  </select>
-                </div>
-                <div class="grid grid-cols-2 gap-2">
-                  <input id="newOpName" required placeholder="Nama Lengkap" class="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
-                  <input id="newOpNickname" placeholder="Panggilan di Sheet (cth: Dian A)" class="px-3 py-2 rounded-xl border border-indigo-200 text-sm bg-indigo-50/40 focus:bg-white focus:outline-none focus:border-indigo-500" />
-                </div>
-                <select id="newOpRole" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold bg-slate-50">
-                  <option value="Operator">Operator</option>
-                  <option value="QC">QC (Isi Operator)</option>
-                  <option value="Koordinator">Koordinator</option>
-                  <option value="Admin">Admin</option>
-                </select>
-                <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 active:bg-indigo-700 text-white text-xs font-bold shadow-sm">
-                  Simpan Data
-                </button>
-              </form>
-            ` : `
-              <div class="bg-amber-50 border border-amber-200 px-3.5 py-2.5 rounded-2xl text-xs font-medium text-amber-800">
-                Mode Lihat Saja: Hanya akun Admin yang dapat menambah atau mengubah data karyawan.
+            <!-- Bar Kontrol: Cari + Tombol Buka Form Tambah -->
+            <div class="bg-white p-2.5 rounded-2xl border border-slate-200/80 shadow-xs space-y-2">
+              <div class="flex items-center gap-1.5">
+                <input id="opSearchInput" type="text" value="${esc(state.opSearch)}"
+                  oninput="handleOpSearch(this.value)"
+                  placeholder="Cari nama, panggilan, atau ID..."
+                  class="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs font-medium text-slate-900 focus:outline-none focus:border-indigo-500" />
+                ${isAdmin ? `
+                  <button type="button" onclick="setFilter('showAddOpForm', ${!state.showAddOpForm})"
+                    class="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition ${state.showAddOpForm ? 'bg-slate-200 text-slate-800' : 'bg-indigo-600 text-white shadow-xs'}">
+                    ${state.showAddOpForm ? 'Tutup Form' : '+ Tambah'}
+                  </button>
+                ` : ""}
               </div>
-            `}
 
-            <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-2 shadow-sm">
-              <div class="font-extrabold text-xs uppercase text-slate-700">Admin & Tim QC (Lintas Shift)</div>
-              <div class="divide-y divide-slate-100">
-                ${staffLintas.map(o => `
-                  <div class="py-2 flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                      <div class="font-bold text-sm text-slate-900 truncate">
-                        ${esc(o.id)} — ${esc(o.name)}
-                        ${o.nickname ? `<span class="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">${esc(o.nickname)}</span>` : ""}
-                      </div>
-                      <div class="text-xs text-indigo-600 font-semibold">${esc(o.role)} • Akses Edit Jadwal</div>
-                    </div>
-                    ${isAdmin ? `
-                      <div class="flex items-center gap-1 shrink-0">
-                        <button type="button" onclick="openEditOpModal('${o.id}')" class="text-xs text-indigo-600 font-bold px-2 py-1 rounded-lg hover:bg-indigo-50">Edit</button>
-                        ${o.id !== "ADM-001" ? `
-                          ${state.confirmDeleteOp === o.id ? `
-                            <button type="button" onclick="confirmDeleteOperatorAction()" class="text-[11px] bg-rose-600 text-white font-bold px-2 py-1 rounded-lg">Ya</button>
-                            <button type="button" onclick="cancelDeleteOperator()" class="text-[11px] bg-slate-100 text-slate-600 font-bold px-2 py-1 rounded-lg">Batal</button>
-                          ` : `
-                            <button type="button" onclick="askDeleteOperator('${o.id}')" class="text-xs text-rose-600 font-bold px-2 py-1 rounded-lg hover:bg-rose-50">Hapus</button>
-                          `}
-                        ` : ""}
-                      </div>
-                    ` : ""}
-                  </div>
+              <!-- Filter Cepat per Grup -->
+              <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                ${[
+                  { id: "ALL", text: `Semua (${totalMatched})` },
+                  { id: "INTI", text: "Admin & QC" },
+                  { id: "GRUP A", text: "Grup A" },
+                  { id: "GRUP B", text: "Grup B" },
+                  { id: "GRUP C", text: "Grup C" }
+                ].map(tab => `
+                  <button type="button" onclick="setFilter('opGroupFilter','${tab.id}')"
+                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 transition ${state.opGroupFilter === tab.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+                    ${tab.text}
+                  </button>
                 `).join("")}
               </div>
+
+              ${isAdmin && state.showAddOpForm ? `
+                <form onsubmit="addOperator(event)" class="pt-2 border-t border-slate-100 space-y-2">
+                  <div class="grid grid-cols-3 gap-1.5">
+                    <input id="newOpId" required placeholder="ID (OP-104)"
+                      class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
+                    <select id="newOpGroup" class="px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-slate-50">
+                      <option value="GRUP A">GRUP A</option>
+                      <option value="GRUP B">GRUP B</option>
+                      <option value="GRUP C">GRUP C</option>
+                    </select>
+                    <select id="newOpRole" class="px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-slate-50">
+                      <option value="Operator">Operator</option>
+                      <option value="QC">QC</option>
+                      <option value="Koordinator">Koord</option>
+                      <option value="Admin">Admin</option>
+                    </select>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input id="newOpName" required placeholder="Nama Lengkap"
+                      class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
+                    <input id="newOpNickname" placeholder="Panggilan Sheet (cth: Dian A)"
+                      class="px-2.5 py-1.5 rounded-lg border border-indigo-200 text-xs font-semibold bg-indigo-50/40 focus:bg-white focus:outline-none focus:border-indigo-500" />
+                  </div>
+                  <button type="submit" class="w-full py-2 rounded-xl bg-indigo-600 active:bg-indigo-700 text-white text-xs font-bold">
+                    Simpan Karyawan
+                  </button>
+                </form>
+              ` : ""}
             </div>
 
-            ${["GRUP A", "GRUP B", "GRUP C"].map(grp => {
-              const list = state.operators.filter(o => o.group === grp);
-              const shiftNow = rot.getShiftForGroup(grp);
-              const coordNow = rot.getCoordForShift(shiftNow);
-              return `
-                <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-2 shadow-sm">
-                  <div class="flex items-center justify-between">
-                    <div class="font-extrabold text-xs uppercase text-indigo-600">${grp} • Koord: ${esc(coordNow)}</div>
-                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700">Minggu Ini: Shift ${shiftNow}</span>
-                  </div>
+            <!-- Daftar Karyawan Padat per Kelompok -->
+            ${groupSections.map(sec => `
+              <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+                <div class="bg-slate-50 px-3 py-1.5 border-b border-slate-200/80 flex items-center justify-between">
+                  <span class="font-extrabold text-[11px] uppercase text-slate-800">${esc(sec.label)}</span>
+                  <span class="text-[10px] font-bold text-indigo-600">${esc(sec.sub)} • ${sec.list.length} org</span>
+                </div>
+                ${sec.list.length === 0 ? `
+                  <div class="py-3 text-center text-[11px] text-slate-400">Tidak ada data cocok</div>
+                ` : `
                   <div class="divide-y divide-slate-100">
-                    ${list.map(o => `
-                      <div class="py-2 flex items-center justify-between gap-2">
-                        <div class="min-w-0">
-                          <div class="font-bold text-sm text-slate-900 truncate">
-                            ${esc(o.id)} — ${esc(o.name)}
-                            ${o.nickname ? `<span class="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">${esc(o.nickname)}</span>` : ""}
-                          </div>
-                          <div class="text-xs text-slate-500">${esc(o.role)} • Lintas Divisi</div>
-                        </div>
-                        ${isAdmin ? `
-                          <div class="flex items-center gap-1 shrink-0">
-                            <button type="button" onclick="openEditOpModal('${o.id}')" class="text-xs text-indigo-600 font-bold px-2 py-1 rounded-lg hover:bg-indigo-50">
-                              Edit
-                            </button>
-                            ${state.confirmDeleteOp === o.id ? `
-                              <button type="button" onclick="confirmDeleteOperatorAction()" class="text-[11px] bg-rose-600 text-white font-bold px-2 py-1 rounded-lg">Ya</button>
-                              <button type="button" onclick="cancelDeleteOperator()" class="text-[11px] bg-slate-100 text-slate-600 font-bold px-2 py-1 rounded-lg">Batal</button>
-                            ` : `
-                              <button type="button" onclick="askDeleteOperator('${o.id}')" class="text-xs text-rose-600 font-bold px-2 py-1 rounded-lg hover:bg-rose-50">
-                                Hapus
-                              </button>
-                            `}
-                          </div>
-                        ` : ""}
-                      </div>
-                    `).join("")}
+                    ${sec.list.map(o => renderCompactPersonRow(o, false)).join("")}
                   </div>
-                </div>
-              `;
-            }).join("")}
+                `}
+              </div>
+            `).join("")}
           ` : `
             ${isAdmin ? `
-              <form onsubmit="addTarget(event)" class="bg-white p-4 rounded-2xl border border-slate-200/80 space-y-2.5 shadow-sm">
-                <h3 class="font-bold text-sm text-slate-900">Tambah Standar Target</h3>
-                <select id="newTgtDiv" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold bg-slate-50">
+              <form onsubmit="addTarget(event)" class="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-2 shadow-xs">
+                <h3 class="font-bold text-xs uppercase text-slate-700">Tambah Standar Target</h3>
+                <select id="newTgtDiv" class="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-slate-50">
                   <option value="Sablon">Sablon</option>
                   <option value="Cat Semprot">Cat Semprot</option>
                   <option value="ROTARI">ROTARI</option>
                 </select>
-                <div class="grid grid-cols-2 gap-2">
-                  <input id="newTgtItem" required placeholder="Nama Item" class="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-slate-50" />
-                  <input id="newTgtQty" type="number" required placeholder="Target / Shift" class="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-slate-50" />
+                <div class="grid grid-cols-2 gap-1.5">
+                  <input id="newTgtItem" required placeholder="Nama Item" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-slate-50" />
+                  <input id="newTgtQty" type="number" required placeholder="Target / Shift" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-slate-50" />
                 </div>
-                <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 active:bg-indigo-700 text-white text-xs font-bold shadow-sm">
+                <button type="submit" class="w-full py-2 rounded-xl bg-indigo-600 active:bg-indigo-700 text-white text-xs font-bold">
                   Simpan Target
                 </button>
               </form>
             ` : ""}
-            <div class="space-y-2">
+            <div class="bg-white rounded-2xl border border-slate-200/80 divide-y divide-slate-100 shadow-xs overflow-hidden">
               ${state.targets.length === 0 ? `
-                <div class="bg-white p-6 rounded-2xl border border-slate-200/80 text-center text-xs text-slate-500 shadow-sm">
+                <div class="p-5 text-center text-xs text-slate-500">
                   Belum ada daftar target produksi yang ditambahkan.
                 </div>
               ` : state.targets.map(t => `
-                <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 flex items-center justify-between shadow-sm">
-                  <div>
-                    <span class="text-[11px] font-bold text-indigo-600">${esc(t.division)}</span>
-                    <div class="font-bold text-sm text-slate-900">${esc(t.item)}</div>
+                <div class="px-3 py-2 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <span class="text-[10px] font-bold text-indigo-600 uppercase">${esc(t.division)}</span>
+                    <div class="font-bold text-xs text-slate-900 truncate">${esc(t.item)}</div>
                   </div>
-                  <div class="font-black text-sm text-slate-900 bg-slate-100 px-3 py-1 rounded-xl">${t.qty.toLocaleString("id-ID")} pcs</div>
+                  <div class="font-black text-xs text-slate-900 bg-slate-100 px-2.5 py-1 rounded-lg shrink-0">${t.qty.toLocaleString("id-ID")} pcs</div>
                 </div>
               `).join("")}
             </div>
