@@ -627,7 +627,7 @@
         instruction: m.instruction || "",
         setupNote: setupVal,
         status: hasContent ? (m.status === "OFF" ? "Running" : m.status) : "OFF",
-        released: isAlreadyReleased,
+        released: isAlreadyReleased || !!opIdVal,
         source: "web",
         updatedAt: Date.now()
       };
@@ -1152,10 +1152,15 @@
                       ${shifts.map(sh => {
                         const grp = rot.getGroupForShift(sh);
                         const coord = rot.getCoordForShift(sh);
+                        const shiftColor = sh === "PAGI"
+                          ? "text-[#0095f6]"
+                          : sh === "SIANG"
+                          ? "text-emerald-600"
+                          : "text-purple-600";
                         return `
                           <th class="border-r border-[#dbdbdb]/80 py-1.5 px-2 w-[155px]">
                             <div class="font-extrabold text-slate-900">${sh}</div>
-                            <div class="text-[10px] font-semibold text-[#0095f6]">${grp} • ${esc(coord)}</div>
+                            <div class="text-[10px] font-bold ${shiftColor}">${grp} • ${esc(coord)}</div>
                           </th>
                         `;
                       }).join("")}
@@ -1180,6 +1185,11 @@
                             const hasOperator = !!(sc.operatorId || sc.operatorNameRaw);
                             const isUnlinkedRawName = !sc.operatorId && !!sc.operatorNameRaw;
                             const needsOp = !!(sc.item && !hasOperator);
+                            const shiftOpColor = sh === "PAGI"
+                              ? "text-[#0095f6]"
+                              : sh === "SIANG"
+                              ? "text-emerald-600"
+                              : "text-purple-600";
                             const cellBg = needsOp
                               ? "bg-amber-50/80 active:bg-amber-100"
                               : sc.status === "Setup"
@@ -1204,7 +1214,7 @@
                                       ${sc.instruction ? `<div class="text-[10px] font-bold ${instColor}">${esc(sc.instruction)}</div>` : ""}
                                       ${sc.setupNote ? `<div class="text-[10px] font-semibold text-purple-600">SETUP ${esc(sc.setupNote)}</div>` : ""}
                                       ${opLabel ? `
-                                        <div class="text-[11px] font-bold ${isUnlinkedRawName ? 'text-orange-600' : 'text-[#0095f6]'} pt-0.5">
+                                        <div class="text-[11px] font-extrabold ${isUnlinkedRawName ? 'text-orange-600' : shiftOpColor} pt-0.5">
                                           ${esc(opLabel)}${isUnlinkedRawName ? ' ?' : ''}
                                         </div>
                                       ` : sc.item ? `
@@ -1475,14 +1485,28 @@
 
       const myTasks = Object.values(state.schedules).filter(sc => {
         if (sc.date !== state.date) return false;
+        if (sc.status === "OFF" && !sc.operatorId && !sc.operatorNameRaw) return false;
         const matchId = sc.operatorId && sc.operatorId.trim().toLowerCase() === userIdNorm;
         const rawNorm = (sc.operatorNameRaw || "").trim().toLowerCase();
         const matchRawName = rawNorm && (!sc.group || sc.group === myGroup) &&
           (rawNorm === userNameNorm || (userNickNorm && rawNorm === userNickNorm));
-        if (!matchId && !matchRawName) return false;
-        const relKey = getReleaseKey(sc.division, sc.shift, sc.date);
-        return !!(sc.released || (state.releases[relKey] && state.releases[relKey].released));
+        return !!(matchId || matchRawName);
       });
+
+      const otherAssignedDates = myTasks.length === 0
+        ? [...new Set(
+            Object.values(state.schedules)
+              .filter(sc => {
+                if (!sc.date || sc.date === state.date) return false;
+                const matchId = sc.operatorId && sc.operatorId.trim().toLowerCase() === userIdNorm;
+                const rawNorm = (sc.operatorNameRaw || "").trim().toLowerCase();
+                const matchRawName = rawNorm && (!sc.group || sc.group === myGroup) &&
+                  (rawNorm === userNameNorm || (userNickNorm && rawNorm === userNickNorm));
+                return !!(matchId || matchRawName);
+              })
+              .map(sc => sc.date)
+          )].sort()
+        : [];
 
       return `
         <div class="space-y-3">
@@ -1506,12 +1530,22 @@
               <p class="text-xs text-amber-700">Rotasi shift baru dimulai setiap hari Senin.</p>
             </div>
           ` : myTasks.length === 0 ? `
-            <div class="bg-white p-6 rounded-2xl border border-[#dbdbdb]/80 text-center space-y-1.5">
+            <div class="bg-white p-6 rounded-2xl border border-[#dbdbdb]/80 text-center space-y-2">
               <div class="w-12 h-12 rounded-full bg-[#fafafa] border border-slate-200 flex items-center justify-center mx-auto text-slate-400 font-bold">
                 ✓
               </div>
               <div class="text-sm font-bold text-slate-800">Belum Ada Penempatan Mesin</div>
-              <p class="text-xs text-slate-500">Admin / QC belum merilis penempatan mesin untuk <b>${esc(state.user.name)}</b> pada tanggal <b>${state.date}</b>.</p>
+              <p class="text-xs text-slate-500">Admin / QC belum mengisi penempatan mesin untuk <b>${esc(state.user.name)}</b> pada tanggal <b>${state.date}</b>.</p>
+              ${otherAssignedDates.length > 0 ? `
+                <div class="pt-1 flex flex-wrap items-center justify-center gap-1.5">
+                  ${otherAssignedDates.slice(0, 3).map(dt => `
+                    <button type="button" onclick="setFilter('date','${dt}')"
+                      class="px-3 py-1.5 rounded-full bg-sky-50 text-[#0095f6] text-xs font-bold">
+                      Lihat Jadwal ${dt}
+                    </button>
+                  `).join("")}
+                </div>
+              ` : ""}
             </div>
           ` : myTasks.map(t => `
             <div class="bg-white rounded-2xl border border-[#dbdbdb]/90 overflow-hidden">
