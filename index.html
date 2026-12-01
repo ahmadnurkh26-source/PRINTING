@@ -249,11 +249,13 @@
         return m ? m.name : unitId;
       }
       if (divName === "ROTARI") {
+        const scRot = Object.values(state.schedules).find(s => s.division === "ROTARI" && s.unitId === unitId && s.unitName);
+        if (scRot) return scRot.unitName;
         const m = ROTARI_MACHINES.find(x => x.id === unitId);
         return m ? m.name : unitId;
       }
-      const sc = Object.values(state.schedules).find(s => s.division === "Cat Semprot" && s.unitId === unitId);
-      if (sc && sc.unitName) return sc.unitName;
+      const sc = Object.values(state.schedules).find(s => s.division === "Cat Semprot" && s.unitId === unitId && s.unitName);
+      if (sc) return sc.unitName;
       const num = unitId.replace("CS-POS-", "");
       return `Pos Semprot ${Number(num) || unitId}`;
     }
@@ -935,7 +937,10 @@
         return state.sablonLine === "ALL" ? SABLON_MACHINES : SABLON_MACHINES.filter(m => m.line === state.sablonLine);
       }
       if (state.division === "ROTARI") {
-        return ROTARI_MACHINES;
+        return ROTARI_MACHINES.map(m => {
+          const scRot = Object.values(state.schedules).find(s => s.date === state.date && s.division === "ROTARI" && s.unitId === m.id && s.unitName);
+          return scRot ? { ...m, name: scRot.unitName } : m;
+        });
       }
       const uniqueIds = new Set();
       const list = [];
