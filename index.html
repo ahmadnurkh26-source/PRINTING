@@ -84,10 +84,10 @@
     ];
 
     const ROTARI_MACHINES = [
-      { id: "RTR-01", shortCode: "RTR 1", name: "HEAVY ALI" },
-      { id: "RTR-02", shortCode: "RTR 2", name: "SABLON KK" },
-      { id: "RTR-03", shortCode: "RTR 3", name: "AS KK" },
-      { id: "RTR-04", shortCode: "RTR 4", name: "RODA CL KECIL" }
+      { id: "RTR-01", shortCode: "RTR 1", name: "AS RODA (CL bsr)" },
+      { id: "RTR-02", shortCode: "RTR 2", name: "FRICTION (CL bsr)" },
+      { id: "RTR-03", shortCode: "RTR 3", name: "AS RODA (KK bsr)" },
+      { id: "RTR-04", shortCode: "RTR 4", name: "SC & AS RODA HEAVY ALI" }
     ];
 
     function esc(str) {
@@ -241,7 +241,6 @@
       releases: {},
       logs: [],
       targets: [],
-      syncMeta: null,
       masterSubTab: "operators",
       opSearch: "",
       opGroupFilter: "GRUP A",
@@ -249,6 +248,7 @@
       showAddOpForm: false,
       cellModal: null,
       setupModal: null,
+      pasteModal: null,
       inputModal: null,
       editOpModal: null,
       confirmDeleteOp: null
@@ -313,7 +313,6 @@
           const fromDb = snap.docs.map(d => normalizeOperator(d.data()));
           const existingIds = new Set(fromDb.map(o => o.id));
           const merged = [...fromDb];
-          // Hanya pastikan akun Admin utama (ADM-001) selalu ada agar tidak terkunci
           const adminCore = CORE_STAFF.find(c => c.id === "ADM-001");
           if (adminCore && !existingIds.has(adminCore.id)) {
             merged.push(adminCore);
@@ -338,7 +337,7 @@
         const map = {};
         snap.docs.forEach(d => { map[d.id] = d.data(); });
         state.schedules = map;
-        if (state.user && state.activeTab === "jadwal" && !state.cellModal && !state.inputModal && !state.setupModal) render();
+        if (state.user && state.activeTab === "jadwal" && !state.cellModal && !state.inputModal && !state.setupModal && !state.pasteModal) render();
       }, () => {});
 
       onSnapshot(collection(db, "machine_setups"), (snap) => {
@@ -366,13 +365,6 @@
         if (!snap.empty) {
           state.targets = snap.docs.map(d => ({ docId: d.id, ...d.data() }));
           if (state.user && state.activeTab === "master") render();
-        }
-      }, () => {});
-
-      onSnapshot(doc(db, "sync_meta", "latest"), (snap) => {
-        if (snap.exists()) {
-          state.syncMeta = snap.data();
-          if (state.user && state.activeTab === "jadwal" && !state.cellModal && !state.inputModal && !state.setupModal) render();
         }
       }, () => {});
     }
@@ -459,7 +451,6 @@
       render();
     };
 
-    // Pencarian cepat karyawan di tab Database Grup & Tim tanpa kehilangan fokus ketikan
     window.handleOpSearch = (val) => {
       state.opSearch = val;
       render();
@@ -573,7 +564,6 @@
         setupNote: "",
         status: "OFF",
         released: false,
-        source: "web",
         updatedAt: Date.now()
       };
       state.schedules[key] = cleared;
@@ -620,7 +610,6 @@
         setupNote: finalSetupNote,
         status: finalStatus,
         released: alreadyReleased,
-        source: "web",
         updatedBy: `${state.user.name || state.user.id} (${state.user.role || "Staff"})`,
         updatedAt: Date.now()
       };
@@ -629,7 +618,7 @@
 
       if (finalSetupNote) {
         const sKey = getSetupKey(m.division, m.unitId);
-        const sData = { division: m.division, unitId: m.unitId, setupItem: finalSetupNote, source: "web", updatedAt: Date.now() };
+        const sData = { division: m.division, unitId: m.unitId, setupItem: finalSetupNote, updatedAt: Date.now() };
         state.machineSetups[sKey] = sData;
         try { await setDoc(doc(db, "machine_setups", sKey), sData); } catch (_) {}
       }
@@ -641,6 +630,314 @@
         await setDoc(doc(db, "schedules", key), payload);
       } catch (err) {
         showToast("Tersimpan lokal, gagal sinkron server: " + err.message);
+      }
+    };
+
+    // --- FITUR TEMPEL JADWAL LANGSUNG DARI COPY-PASTE GOOGLE SHEET ---
+    function parseTsvGrid(text) {
+      const rows = [];
+      let row = [];
+      let cell = "";
+      let inQuotes = false;
+      const s = String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (inQuotes) {
+          if (ch === '"' && s[i + 1] === '"') {
+            cell += '"';
+            i++;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            cell += ch;
+          }
+        } else {
+          if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === "\t") {
+            row.push(cell);
+            cell = "";
+          } else if (ch === "\n") {
+            row.push(cell);
+            rows.push(row);
+            row = [];
+            cell = "";
+          } else {
+            cell += ch;
+          }
+        }
+      }
+      if (cell.length > 0 || row.length > 0) {
+        row.push(cell);
+        rows.push(row);
+      }
+      return rows;
+    }
+
+    function matchOperatorByNickname(rawName, activeGroup) {
+      const cleaned = String(rawName || "")
+        .replace(/\([^)]*\)/g, " ")
+        .replace(/\b(wajib\s*main|habiskan\s*sisa|wajib|main|setup|repair|kepala|bawah|atas|kiri|kanan|baru|sisa)\b/gi, " ")
+        .replace(/[.,:;\-\/]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+      if (!cleaned || cleaned.length < 2) return null;
+      const q = cleaned.toLowerCase();
+
+      const groupPool = state.operators.filter(o => o.role === "Operator" && (!activeGroup || o.group === activeGroup));
+      const pools = groupPool.length > 0 ? [groupPool, state.operators] : [state.operators];
+
+      for (const pool of pools) {
+        const exactNick = pool.filter(o => o.nickname && o.nickname.trim().toLowerCase().replace(/\./g, "") === q);
+        if (exactNick.length === 1) return exactNick[0];
+
+        const exactName = pool.filter(o => o.name.trim().toLowerCase() === q || o.id.trim().toLowerCase() === q);
+        if (exactName.length === 1) return exactName[0];
+
+        const qParts = q.split(" ");
+        if (qParts.length >= 2) {
+          const firstQ = qParts[0];
+          const initQ = qParts[1].charAt(0);
+          const initMatches = pool.filter(o => {
+            const nParts = o.name.trim().toLowerCase().split(/\s+/);
+            return nParts.length >= 2 && nParts[0] === firstQ && nParts[1].startsWith(initQ);
+          });
+          if (initMatches.length === 1) return initMatches[0];
+        }
+
+        const prefixMatches = pool.filter(o => {
+          const nLower = o.name.trim().toLowerCase();
+          const nickLower = (o.nickname || "").trim().toLowerCase();
+          return nLower.startsWith(q + " ") || nLower === q || (nickLower && nickLower.startsWith(q));
+        });
+        if (prefixMatches.length === 1) return prefixMatches[0];
+      }
+      return null;
+    }
+
+    function parsePastedCell(cellText, divisionName, activeGroup) {
+      const raw = String(cellText || "").trim();
+      if (!raw || raw === "-" || /^#(N\/A|REF!|VALUE!|NAME\?|ERROR!)/i.test(raw)) return null;
+
+      if (/^(OFF|LIBUR|REPAIR)$/i.test(raw)) {
+        return {
+          item: raw.toUpperCase() === "REPAIR" ? "REPAIR" : "",
+          instruction: "",
+          setupNote: "",
+          operatorId: "",
+          operatorNameRaw: "",
+          status: raw.toUpperCase() === "REPAIR" ? "Setup" : "OFF"
+        };
+      }
+
+      const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      let item = "";
+      let instruction = "";
+      let setupNote = "";
+      let candidateOpText = "";
+
+      if (divisionName === "Cat Semprot") {
+        const firstLine = lines[0] || "";
+        const parenMatches = firstLine.match(/\(([^)]+)\)/g);
+        if (parenMatches) {
+          instruction = parenMatches.map(x => x.replace(/[()]/g, "").trim()).join(" ");
+        }
+        if (lines.length >= 2) {
+          item = firstLine.replace(/\([^)]*\)/g, "").trim();
+          candidateOpText = lines.slice(1).join(" ");
+        } else {
+          const cleanLine1 = firstLine.replace(/\([^)]*\)/g, "").trim();
+          const words = cleanLine1.split(/\s+/);
+          let foundTrailing = null;
+          let splitIdx = words.length;
+          if (words.length >= 3) {
+            const m2 = matchOperatorByNickname(words.slice(-2).join(" "), activeGroup);
+            if (m2) { foundTrailing = m2; splitIdx = words.length - 2; }
+          }
+          if (!foundTrailing && words.length >= 2) {
+            const m1 = matchOperatorByNickname(words[words.length - 1], activeGroup);
+            if (m1) { foundTrailing = m1; splitIdx = words.length - 1; }
+          }
+          if (foundTrailing) {
+            item = words.slice(0, splitIdx).join(" ");
+            candidateOpText = words.slice(splitIdx).join(" ");
+          } else {
+            item = cleanLine1;
+          }
+        }
+      } else {
+        item = lines[0] || "";
+        for (let i = 1; i < lines.length; i++) {
+          let ln = lines[i];
+          if (/^SETUP\b/i.test(ln)) {
+            setupNote = ln.replace(/^SETUP\s*/i, "").trim();
+            continue;
+          }
+          if (/WAJIB\s*MAIN/i.test(ln)) {
+            instruction = "WAJIB MAIN";
+            ln = ln.replace(/WAJIB\s*MAIN/gi, "").trim();
+          } else if (/MAIN\s*habiskan\s*sisa/i.test(ln)) {
+            instruction = "MAIN habiskan sisa";
+            ln = ln.replace(/MAIN\s*habiskan\s*sisa/gi, "").trim();
+          } else if (/\bMAIN\b/i.test(ln)) {
+            instruction = "MAIN";
+            ln = ln.replace(/\bMAIN\b/gi, "").trim();
+          }
+          if (ln) candidateOpText = candidateOpText ? `${candidateOpText} ${ln}` : ln;
+        }
+      }
+
+      const matchedOp = candidateOpText ? matchOperatorByNickname(candidateOpText, activeGroup) : null;
+      const cleanRawOp = candidateOpText
+        .replace(/\([^)]*\)/g, " ")
+        .replace(/\b(wajib\s*main|habiskan\s*sisa|wajib|main|setup|repair|kepala|bawah|atas|kiri|kanan|baru|sisa)\b/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+      return {
+        item: item.trim(),
+        instruction: instruction.trim(),
+        setupNote: setupNote.trim(),
+        operatorId: matchedOp ? matchedOp.id : "",
+        operatorNameRaw: matchedOp ? matchedOp.name : cleanRawOp,
+        status: setupNote && !item ? "Setup" : "Running"
+      };
+    }
+
+    window.openPasteModal = () => {
+      if (!state.user || !canEditScheduleRole(state.user.role)) return;
+      state.pasteModal = {
+        rawText: "",
+        colOffset: 0
+      };
+      render();
+    };
+
+    window.closePasteModal = () => {
+      state.pasteModal = null;
+      render();
+    };
+
+    window.processPastedSchedule = async (e) => {
+      if (e) e.preventDefault();
+      const m = state.pasteModal;
+      if (!m) return;
+
+      const textEl = document.getElementById("pasteRawTextarea");
+      const offsetEl = document.getElementById("pasteDayOffsetSelect");
+      const rawText = textEl ? textEl.value : m.rawText;
+      const colOffset = offsetEl ? Number(offsetEl.value) : Number(m.colOffset || 0);
+
+      if (!rawText || !rawText.trim()) {
+        showToast("Tempel dulu data yang disalin dari Google Sheet.");
+        return;
+      }
+
+      const grid = parseTsvGrid(rawText);
+      const rot = getRotationInfo(state.date);
+      const shifts = ["PAGI", "SIANG", "MALAM"];
+      let inRotary = false;
+      let rotaryIdx = 0;
+      let inSpray = false;
+      let sprayIdx = 0;
+      let savedCount = 0;
+
+      for (let r = 0; r < grid.length; r++) {
+        const row = grid[r];
+        if (!row || row.length < 2) continue;
+        const colA = String(row[0] || "").trim();
+        const colAUp = colA.toUpperCase();
+
+        if (colAUp === "MESIN" || colAUp === "LINE" || colAUp.startsWith("JADWAL")) {
+          if (colAUp === "LINE") { inSpray = true; inRotary = false; sprayIdx = 0; }
+          continue;
+        }
+
+        let div = "";
+        let unitId = "";
+        let unitName = "";
+
+        const sblMatch = colAUp.replace(/\s+/g, " ").match(/^([ABC])\s*0?(\d{1,2})$/);
+        if (sblMatch && Number(sblMatch[2]) >= 1 && Number(sblMatch[2]) <= 10) {
+          inRotary = false;
+          inSpray = false;
+          div = "Sablon";
+          unitId = `SBL-${sblMatch[1]}${String(Number(sblMatch[2])).padStart(2, "0")}`;
+          unitName = `Line ${sblMatch[1]} - Mesin ${Number(sblMatch[2])}`;
+        } else if (colAUp.includes("ROTARY") || colAUp.includes("ROTARI")) {
+          inRotary = true;
+          inSpray = false;
+          rotaryIdx = 1;
+          div = "ROTARI";
+          unitId = "RTR-01";
+          unitName = findUnitName("ROTARI", unitId);
+        } else if (inRotary && colA === "" && rotaryIdx < 4) {
+          const hasContent = row.slice(1).some(c => String(c || "").trim() !== "");
+          if (hasContent) {
+            rotaryIdx++;
+            div = "ROTARI";
+            unitId = `RTR-0${rotaryIdx}`;
+            unitName = findUnitName("ROTARI", unitId);
+          } else {
+            inRotary = false;
+          }
+        } else if (inSpray || /^LINE/i.test(colAUp) || /^POS\s*\d+/i.test(colAUp)) {
+          inSpray = true;
+          inRotary = false;
+          const posMatch = colAUp.match(/^POS\s*0?(\d{1,2})/);
+          if (posMatch) {
+            sprayIdx = Number(posMatch[1]);
+          } else {
+            const hasContent = row.slice(1).some(c => String(c || "").trim() !== "");
+            if (!colA && !hasContent) continue;
+            sprayIdx++;
+          }
+          div = "Cat Semprot";
+          unitId = `CS-POS-${String(sprayIdx).padStart(2, "0")}`;
+          unitName = `Pos Semprot ${sprayIdx}`;
+        }
+
+        if (!div || !unitId) continue;
+
+        for (let sIdx = 0; sIdx < 3; sIdx++) {
+          const cellVal = row[1 + colOffset + sIdx];
+          if (cellVal === undefined) continue;
+          const sh = shifts[sIdx];
+          const activeGroup = rot.getGroupForShift(sh);
+          const parsed = parsePastedCell(cellVal, div, activeGroup);
+          if (!parsed) continue;
+
+          const key = getScheduleKey(div, sh, state.date, unitId);
+          const payload = {
+            date: state.date,
+            division: div,
+            shift: sh,
+            group: activeGroup,
+            unitId,
+            unitName,
+            operatorId: parsed.operatorId,
+            operatorNameRaw: parsed.operatorNameRaw,
+            item: parsed.item,
+            instruction: parsed.instruction,
+            setupNote: parsed.setupNote,
+            status: parsed.status,
+            released: true,
+            updatedBy: `${state.user.name || state.user.id} (Tempel Sheet)`,
+            updatedAt: Date.now()
+          };
+          state.schedules[key] = payload;
+          savedCount++;
+          try { await setDoc(doc(db, "schedules", key), payload); } catch (_) {}
+        }
+      }
+
+      state.pasteModal = null;
+      render();
+      if (savedCount > 0) {
+        showToast(`${savedCount} sel jadwal berhasil ditempel & dirilis untuk ${state.date}!`);
+      } else {
+        showToast("Tidak ada baris mesin (A 1..C 9 / ROTARY / Line) yang terbaca. Pastikan kolom kode mesin ikut disalin.");
       }
     };
 
@@ -675,7 +972,6 @@
         division: m.division,
         unitId: m.unitId,
         setupItem: String(val || "").trim(),
-        source: "web",
         updatedAt: Date.now()
       };
       state.machineSetups[sKey] = sData;
@@ -1145,19 +1441,9 @@
         : units;
 
       const allReleased = shifts.every(sh => state.releases[getReleaseKey(state.division, sh, state.date)]?.released);
-      const syncBanner = state.syncMeta ? `
-        <div class="bg-emerald-50 border border-emerald-200/90 px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-2 text-xs">
-          <div class="min-w-0">
-            <div class="font-extrabold text-emerald-900 truncate">Terhubung Google Sheet: ${esc(state.syncMeta.sheetName || "Jadwal Mingguan")}</div>
-            <div class="text-[11px] text-emerald-700">Sinkron terakhir: ${esc(state.syncMeta.syncedAtLabel || "-")} • Isian Web masuk ke Sheet otomatis ≤1 menit</div>
-          </div>
-          <span class="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold shrink-0">2-ARAH</span>
-        </div>
-      ` : "";
 
       return `
         <div class="space-y-3">
-          ${syncBanner}
           <div class="bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200/80 space-y-2.5">
             <div class="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
               ${["Sablon", "Cat Semprot", "ROTARI"].map(d => `
@@ -1190,15 +1476,19 @@
               ` : ""}
             </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
+            <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-100">
               <div class="flex items-center gap-1.5 flex-wrap">
+                <button type="button" onclick="openPasteModal()"
+                  class="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold transition">
+                  Tempel dari Sheet
+                </button>
                 <button type="button" onclick="copyFromYesterday()"
                   class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition">
                   Salin Kemarin
                 </button>
                 <button type="button" onclick="setFilter('onlyNeedsOp', ${!state.onlyNeedsOp})"
                   class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${state.onlyNeedsOp ? 'bg-amber-500 text-white border-amber-600' : missingOpCount > 0 ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-slate-50 text-slate-500 border-slate-200'}">
-                  ${missingOpCount > 0 ? `${missingOpCount} Butuh Operator` : 'Operator Lengkap'}
+                  ${missingOpCount > 0 ? `${missingOpCount} Butuh Op` : 'Op Lengkap'}
                 </button>
               </div>
 
@@ -1342,10 +1632,59 @@
               </div>
             </div>
             <div class="text-[11px] text-slate-400 px-1 flex items-center justify-between">
-              <span>Tanda "?" = nama di Sheet belum ada di Data & Target</span>
+              <span>Ketuk sel untuk mengisi item & memilih operator</span>
               <span>${filledCellsCount} sel terisi</span>
             </div>
           `}
+        </div>
+      `;
+    }
+
+    // --- MODAL TEMPEL DARI GOOGLE SHEET ---
+    function renderPasteModal() {
+      const m = state.pasteModal;
+      if (!m) return "";
+      const rot = getRotationInfo(state.date);
+      return `
+        <div class="fixed inset-0 bg-slate-900/50 z-50 flex items-start justify-center p-3 pt-6 overflow-y-auto">
+          <form onsubmit="processPastedSchedule(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl border border-slate-100">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <div class="text-[11px] font-extrabold text-indigo-600 uppercase">TEMPEL JADWAL DARI SHEET</div>
+                <h3 class="font-black text-base text-slate-900">${rot.dayName}, ${state.date}</h3>
+              </div>
+              <button type="button" onclick="closePasteModal()" class="w-9 h-9 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+            </div>
+
+            <div class="bg-indigo-50/80 border border-indigo-200/80 rounded-2xl p-3 text-xs text-indigo-950 space-y-1">
+              <div class="font-extrabold">Cara Cepat (HP maupun Laptop):</div>
+              <div>1. Blok & <b>Salin (Copy)</b> baris mesin dari Google Sheet (mulai kolom kode mesin <b>A 1</b> sampai kolom shift <b>Pagi / Siang / Malam</b>).</div>
+              <div>2. <b>Tempel (Paste)</b> di kotak bawah ini lalu tekan <b>Simpan Jadwal</b>.</div>
+            </div>
+
+            <div>
+              <label for="pasteDayOffsetSelect" class="block text-xs font-bold text-slate-700 mb-1">Posisi Hari di Kolom yang Disalin</label>
+              <select id="pasteDayOffsetSelect" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800">
+                <option value="0">Kolom 1–3 setelah Mesin (Hari ke-1 yang disalin)</option>
+                <option value="3">Kolom 4–6 setelah Mesin (Hari ke-2, mis. Selasa)</option>
+                <option value="6">Kolom 7–9 setelah Mesin (Hari ke-3, mis. Rabu)</option>
+                <option value="9">Kolom 10–12 setelah Mesin (Hari ke-4, mis. Kamis)</option>
+                <option value="12">Kolom 13–15 setelah Mesin (Hari ke-5, mis. Jumat)</option>
+                <option value="15">Kolom 16–18 setelah Mesin (Hari ke-6, mis. Sabtu)</option>
+              </select>
+            </div>
+
+            <div>
+              <label for="pasteRawTextarea" class="block text-xs font-bold text-slate-700 mb-1">Tempel Data dari Google Sheet di Sini</label>
+              <textarea id="pasteRawTextarea" rows="6" required
+                placeholder="Tekan lama di sini lalu pilih Tempel / Paste..."
+                class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-mono text-slate-900 focus:outline-none focus:border-indigo-500"></textarea>
+            </div>
+
+            <button type="submit" class="w-full py-3 rounded-2xl bg-indigo-600 active:bg-indigo-700 text-white font-bold text-sm shadow-sm">
+              Proses & Simpan Jadwal
+            </button>
+          </form>
         </div>
       `;
     }
@@ -1508,11 +1847,11 @@
             </div>
 
             <div>
-              <label for="editOpNickInput" class="block text-xs font-bold text-indigo-700 mb-1">Panggilan / Inisial di Google Sheet (Opsional)</label>
+              <label for="editOpNickInput" class="block text-xs font-bold text-indigo-700 mb-1">Panggilan / Inisial (Opsional)</label>
               <input id="editOpNickInput" type="text" value="${esc(m.nickname)}"
                 placeholder="Contoh: Dian A atau Vita D"
                 class="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50/40 text-sm font-semibold text-slate-900 focus:outline-none focus:border-indigo-500" />
-              <p class="text-[11px] text-slate-500 mt-1">Isi sesuai tulisan panggilan + inisial yang biasa diketik Admin/QC di Google Sheet.</p>
+              <p class="text-[11px] text-slate-500 mt-1">Digunakan untuk login singkat atau saat menempel jadwal dari Google Sheet.</p>
             </div>
 
             <div class="grid grid-cols-2 gap-2">
@@ -1561,7 +1900,7 @@
           (rawNorm === userNameNorm || (userNickNorm && rawNorm === userNickNorm));
         if (!matchId && !matchRawName) return false;
         const relKey = getReleaseKey(sc.division, sc.shift, sc.date);
-        return !!(sc.released || sc.source === "google_sheet" || (state.releases[relKey] && state.releases[relKey].released));
+        return !!(sc.released || (state.releases[relKey] && state.releases[relKey].released));
       });
 
       return `
@@ -1938,7 +2277,6 @@
       const rot = getRotationInfo(state.date);
       const q = (state.opSearch || "").trim().toLowerCase();
 
-      // Filter karyawan berdasarkan kata kunci pencarian (ID, Nama, atau Panggilan)
       const matchesQuery = (o) => {
         if (!q) return true;
         return (
@@ -1954,7 +2292,6 @@
       const grupCList = state.operators.filter(o => o.group === "GRUP C" && matchesQuery(o));
       const totalMatched = state.operators.filter(matchesQuery).length;
 
-      // Helper baris super padat 1-line per karyawan (2 kolom di tablet/layar lebar)
       const renderCompactPersonRow = (o) => {
         const isCoreAdmin = o.id === "ADM-001";
         const roleBadge = o.role !== "Operator"
@@ -2010,7 +2347,6 @@
         { key: "INTI", label: "Admin & QC", sub: "Lintas Shift", list: staffLintas }
       ];
 
-      // Jika sedang mencari nama, otomatis tampilkan semua grup yang cocok
       const activeGroupTab = q ? "ALL" : state.opGroupFilter;
       const groupSections = allSections.filter(sec => activeGroupTab === "ALL" || activeGroupTab === sec.key);
 
@@ -2028,9 +2364,7 @@
           </div>
 
           ${state.masterSubTab === "operators" ? `
-            <!-- Bar Kontrol Ringkas: Tab Grup Langsung + Cari + Tambah -->
             <div class="bg-white p-2.5 rounded-2xl border border-slate-200/80 shadow-xs space-y-2">
-              <!-- Tab Switcher Grup 1-Klik (Tanpa Scroll) -->
               <div class="grid grid-cols-5 gap-1 bg-slate-100 p-1 rounded-xl">
                 ${[
                   { id: "GRUP A", text: `Grup A (${grupAList.length})` },
@@ -2079,7 +2413,7 @@
                   <div class="grid grid-cols-2 gap-1.5">
                     <input id="newOpName" required placeholder="Nama Lengkap"
                       class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
-                    <input id="newOpNickname" placeholder="Panggilan Sheet (cth: Dian A)"
+                    <input id="newOpNickname" placeholder="Panggilan (cth: Dian A)"
                       class="px-2.5 py-1.5 rounded-lg border border-indigo-200 text-xs font-semibold bg-indigo-50/40 focus:bg-white focus:outline-none focus:border-indigo-500" />
                   </div>
                   <button type="submit" class="w-full py-2 rounded-xl bg-indigo-600 active:bg-indigo-700 text-white text-xs font-bold">
@@ -2089,7 +2423,6 @@
               ` : ""}
             </div>
 
-            <!-- Daftar Karyawan Padat (Grid 2 Kolom di Tablet/Desktop, 1 Baris Tipis di HP) -->
             ${groupSections.map(sec => {
               const isCollapsed = activeGroupTab === "ALL" && !!state.collapsedGroups[sec.key];
               return `
@@ -2281,6 +2614,7 @@
         </main>
         ${renderCellModal()}
         ${renderSetupModal()}
+        ${renderPasteModal()}
         ${renderEditOpModal()}
         ${renderModal()}
         <div id="toastContainer"></div>
