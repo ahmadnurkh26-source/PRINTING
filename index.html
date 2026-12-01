@@ -13,7 +13,7 @@
       background-color: #f8fafc;
       color: #0f172a;
       margin: 0;
-      padding-bottom: 96px;
+      padding-bottom: 88px;
       overflow-x: hidden;
     }
     input, select, textarea { font-size: 16px !important; }
@@ -32,600 +32,19 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
     import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-    import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+    import { getFirestore, collection, doc, setDoc, deleteDoc, getDocs, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
     const CUSTOM_FIREBASE_CONFIG = {
-      apiKey: "AIzaSyDSvZxmii3AEiXoklMOvokbOl9vqBEbhpQ",
-      authDomain: "printing-26.firebaseapp.com",
-      projectId: "printing-26",
-      storageBucket: "printing-26.firebasestorage.app",
-      messagingSenderId: "922266930241",
-      appId: "1:922266930241:web:96f636767ff69a49188ac0",
-      measurementId: "G-W4EBZ5JWFX"
-    };
-
-    const app = initializeApp(CUSTOM_FIREBASE_CONFIG);
-    const auth = getAuth(app);
-    const db = getFirestore(app);
-
-    // Tanggal Acuan Senin Minggu Awal Rotasi: Senin, 30 November 2026
-    const BASE_MONDAY_Y = 2026;
-    const BASE_MONDAY_M = 10; // November (0-indexed)
-    const BASE_MONDAY_D = 30;
-
-    const GROUP_COORDINATORS = {
-      "GRUP A": "ADITYA",
-      "GRUP B": "KHOIRUL",
-      "GRUP C": "MUKTI"
-    };
-
-    const HARI_ID = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
-    const BULAN_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-
-    const CORE_STAFF = [
-      { id: "ADM-001", name: "Ahmad (PJ)", nickname: "Ahmad", role: "Admin", group: "ALL" },
-      { id: "QC-001", name: "QC Printing", nickname: "QC", role: "QC", group: "ALL" },
-      { id: "KRD-A01", name: "ADITYA", nickname: "Aditya", role: "Koordinator", group: "GRUP A" },
-      { id: "KRD-B01", name: "KHOIRUL", nickname: "Khoirul", role: "Koordinator", group: "GRUP B" },
-      { id: "KRD-C01", name: "MUKTI", nickname: "Mukti", role: "Koordinator", group: "GRUP C" }
-    ];
-
-    const DEFAULT_OPERATORS = [
-      ...CORE_STAFF,
-      { id: "OP-101", name: "Budi Santoso", nickname: "Budi S", role: "Operator", group: "GRUP A" },
-      { id: "OP-102", name: "Andi Pratama", nickname: "Andi P", role: "Operator", group: "GRUP B" },
-      { id: "OP-103", name: "Rudi Hartono", nickname: "Rudi H", role: "Operator", group: "GRUP C" }
-    ];
-
-    const SABLON_MACHINES = [
-      ...Array.from({ length: 10 }, (_, i) => ({ id: `SBL-A${String(i + 1).padStart(2, '0')}`, shortCode: `A ${i + 1}`, name: `Line A - Mesin ${i + 1}`, line: "Line A" })),
-      ...Array.from({ length: 10 }, (_, i) => ({ id: `SBL-B${String(i + 1).padStart(2, '0')}`, shortCode: `B ${i + 1}`, name: `Line B - Mesin ${i + 1}`, line: "Line B" })),
-      ...Array.from({ length: 9 }, (_, i) => ({ id: `SBL-C${String(i + 1).padStart(2, '0')}`, shortCode: `C ${i + 1}`, name: `Line C - Mesin ${i + 1}`, line: "Line C" }))
-    ];
-
-    const ROTARI_MACHINES = [
-      { id: "RTR-01", shortCode: "RTR 1", name: "AS RODA (CL bsr)" },
-      { id: "RTR-02", shortCode: "RTR 2", name: "FRICTION (CL bsr)" },
-      { id: "RTR-03", shortCode: "RTR 3", name: "AS RODA (KK bsr)" },
-      { id: "RTR-04", shortCode: "RTR 4", name: "SC & AS RODA HEAVY ALI" }
-    ];
-
-    function esc(str) {
-      return String(str || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-    }
-
-    function getLocalTodayStr() {
-      const now = new Date();
-      const y = now.getFullYear();
-      const m = String(now.getMonth() + 1).padStart(2, "0");
-      const d = String(now.getDate()).padStart(2, "0");
-      return `${y}-${m}-${d}`;
-    }
-
-    function shiftDateStr(dateStr, deltaDays) {
-      const [y, m, d] = dateStr.split("-").map(Number);
-      const dt = new Date(y, m - 1, d + deltaDays);
-      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
-    }
-
-    function normalizeRoleName(role) {
-      const r = String(role || "").trim().toLowerCase();
-      if (r === "admin") return "Admin";
-      if (r === "qc") return "QC";
-      if (r === "koordinator" || r === "koord") return "Koordinator";
-      return "Operator";
-    }
-
-    function normalizeOperator(op) {
-      const normalizedRole = normalizeRoleName(op.role);
-      const cleanNick = String(op.nickname || "").trim();
-      if (op.group) return { ...op, role: normalizedRole, nickname: cleanNick };
-      if (normalizedRole === "Admin" || normalizedRole === "QC") return { ...op, role: normalizedRole, nickname: cleanNick, group: "ALL" };
-      if (op.shift === "SIANG") return { ...op, role: normalizedRole, nickname: cleanNick, group: "GRUP B" };
-      if (op.shift === "MALAM") return { ...op, role: normalizedRole, nickname: cleanNick, group: "GRUP C" };
-      return { ...op, role: normalizedRole, nickname: cleanNick, group: "GRUP A" };
-    }
-
-    function getRotationInfo(dateStr) {
-      const parts = (dateStr || getLocalTodayStr()).split("-").map(Number);
-      const target = new Date(parts[0], parts[1] - 1, parts[2]);
-      const dayIdx = target.getDay();
-      const dayName = HARI_ID[dayIdx];
-      const isSunday = dayIdx === 0;
-
-      const diffToMonday = dayIdx === 0 ? -6 : (1 - dayIdx);
-      const weekMonday = new Date(parts[0], parts[1] - 1, parts[2] + diffToMonday);
-      const weekSaturday = new Date(weekMonday.getFullYear(), weekMonday.getMonth(), weekMonday.getDate() + 5);
-
-      const baseMonday = new Date(BASE_MONDAY_Y, BASE_MONDAY_M, BASE_MONDAY_D);
-      const diffDays = Math.round((weekMonday - baseMonday) / 86400000);
-      const weekNumber = Math.floor(diffDays / 7);
-      const rot = ((weekNumber % 3) + 3) % 3;
-
-      let mapping;
-      if (rot === 0) {
-        mapping = { PAGI: "GRUP A", SIANG: "GRUP B", MALAM: "GRUP C" };
-      } else if (rot === 1) {
-        mapping = { PAGI: "GRUP B", SIANG: "GRUP C", MALAM: "GRUP A" };
-      } else {
-        mapping = { PAGI: "GRUP C", SIANG: "GRUP A", MALAM: "GRUP B" };
-      }
-
-      const periodLabel = `${weekMonday.getDate()} ${BULAN_ID[weekMonday.getMonth()]} – ${weekSaturday.getDate()} ${BULAN_ID[weekSaturday.getMonth()]} ${weekSaturday.getFullYear()}`;
-
-      return {
-        dayName,
-        isSunday,
-        rot,
-        mapping,
-        periodLabel,
-        getGroupForShift: (shift) => mapping[shift] || "GRUP A",
-        getCoordForShift: (shift) => {
-          const grp = mapping[shift] || "GRUP A";
-          const dbCoord = state.operators.find(o => o.role === "Koordinator" && o.group === grp);
-          return dbCoord ? dbCoord.name : (GROUP_COORDINATORS[grp] || "-");
-        },
-        getShiftForGroup: (grp) => {
-          if (mapping.PAGI === grp) return "PAGI";
-          if (mapping.SIANG === grp) return "SIANG";
-          if (mapping.MALAM === grp) return "MALAM";
-          return "PAGI";
-        }
-      };
-    }
-
-    function formatLiveDateTime() {
-      const now = new Date();
-      const hari = HARI_ID[now.getDay()];
-      const tgl = `${String(now.getDate()).padStart(2, "0")} ${BULAN_ID[now.getMonth()]} ${now.getFullYear()}`;
-      const jam = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`;
-      return `${hari}, ${tgl} • ${jam} WIB`;
-    }
-
-    function canEditScheduleRole(role) {
-      const r = normalizeRoleName(role);
-      return r === "Admin" || r === "Koordinator" || r === "QC";
-    }
-
-    const SESSION_STORAGE_KEY = "printing_logged_user_v1";
-
-    function loadSavedUser() {
-      try {
-        const raw = localStorage.getItem(SESSION_STORAGE_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw);
-        if (!parsed || !parsed.id || !parsed.name) return null;
-        return normalizeOperator(parsed);
-      } catch (_) {
-        return null;
-      }
-    }
-
-    function saveUserSession(userObj) {
-      try {
-        if (userObj) {
-          localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(userObj));
-        } else {
-          localStorage.removeItem(SESSION_STORAGE_KEY);
-        }
-      } catch (_) {}
-    }
-
-    const initialSavedUser = loadSavedUser();
-    const initialToday = getLocalTodayStr();
-    const initialShift = (initialSavedUser && (initialSavedUser.role === "Operator" || initialSavedUser.role === "Koordinator") && initialSavedUser.group)
-      ? getRotationInfo(initialToday).getShiftForGroup(initialSavedUser.group)
-      : "PAGI";
-
-    let state = {
-      user: initialSavedUser,
-      loginSearch: "",
-      loginError: "",
-      activeTab: "jadwal",
-      division: "Sablon",
-      shift: initialShift,
-      sablonLine: "Line A",
-      onlyNeedsOp: false,
-      opGlobalFilter: "SCHEDULED",
-      rekapDivision: "ALL",
-      rekapShift: "ALL",
-      date: initialToday,
-      operators: [...DEFAULT_OPERATORS],
-      schedules: {},
-      machineSetups: {},
-      releases: {},
-      logs: [],
-      targets: [],
-      masterSubTab: "operators",
-      opSearch: "",
-      opGroupFilter: "GRUP A",
-      collapsedGroups: {},
+// ... existing code ... -->
       showAddOpForm: false,
       cellModal: null,
       setupModal: null,
-      pasteModal: null,
+      clearScheduleConfirm: false,
       inputModal: null,
       editOpModal: null,
       confirmDeleteOp: null
     };
-
-    function showToast(msg) {
-      const container = document.getElementById("toastContainer");
-      if (!container) return;
-      const el = document.createElement("div");
-      el.className = "fixed top-4 left-1/2 -translate-x-1/2 z-[60] bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-2xl shadow-lg border border-slate-700 transition-opacity duration-300 text-center max-w-[92vw]";
-      el.textContent = msg;
-      container.appendChild(el);
-      setTimeout(() => {
-        el.style.opacity = "0";
-        setTimeout(() => el.remove(), 300);
-      }, 2800);
-    }
-
-    function getScheduleKey(div, shift, date, unitId) {
-      return `${date}_${div}_${shift}_${unitId}`;
-    }
-
-    function getReleaseKey(div, shift, date) {
-      return `${date}_${div}_${shift}`;
-    }
-
-    function getSetupKey(div, unitId) {
-      return `${div}_${unitId}`;
-    }
-
-    function findUnitName(divName, unitId) {
-      if (divName === "Sablon") {
-        const m = SABLON_MACHINES.find(x => x.id === unitId);
-        return m ? m.name : unitId;
-      }
-      if (divName === "ROTARI") {
-        const scRot = Object.values(state.schedules).find(s => s.division === "ROTARI" && s.unitId === unitId && s.unitName);
-        if (scRot) return scRot.unitName;
-        const m = ROTARI_MACHINES.find(x => x.id === unitId);
-        return m ? m.name : unitId;
-      }
-      const sc = Object.values(state.schedules).find(s => s.division === "Cat Semprot" && s.unitId === unitId && s.unitName);
-      if (sc) return sc.unitName;
-      const num = unitId.replace("CS-POS-", "");
-      return `Pos Semprot ${Number(num) || unitId}`;
-    }
-
-    // --- KONEKSI FIREBASE REALTIME ---
-    async function initFirebase() {
-      try {
-        await signInAnonymously(auth);
-      } catch (e) {
-        console.warn("Auth fallback mode:", e.message);
-      }
-
-      onSnapshot(collection(db, "operators"), async (snap) => {
-        if (snap.empty) {
-          for (const op of DEFAULT_OPERATORS) {
-            try { await setDoc(doc(db, "operators", op.id), op); } catch (_) {}
-          }
-        } else {
-          const fromDb = snap.docs.map(d => normalizeOperator(d.data()));
-          const existingIds = new Set(fromDb.map(o => o.id));
-          const merged = [...fromDb];
-          const adminCore = CORE_STAFF.find(c => c.id === "ADM-001");
-          if (adminCore && !existingIds.has(adminCore.id)) {
-            merged.push(adminCore);
-            try { await setDoc(doc(db, "operators", adminCore.id), adminCore); } catch (_) {}
-          }
-          state.operators = merged;
-          if (state.user) {
-            const latestUser = merged.find(o => o.id.trim().toLowerCase() === state.user.id.trim().toLowerCase());
-            if (latestUser) {
-              state.user = normalizeOperator(latestUser);
-              saveUserSession(state.user);
-            } else {
-              window.logout();
-              return;
-            }
-          }
-        }
-        if (state.user && !state.editOpModal) render();
-      }, () => {});
-
-      onSnapshot(collection(db, "schedules"), (snap) => {
-        const map = {};
-        snap.docs.forEach(d => { map[d.id] = d.data(); });
-        state.schedules = map;
-        if (state.user && state.activeTab === "jadwal" && !state.cellModal && !state.inputModal && !state.setupModal && !state.pasteModal) render();
-      }, () => {});
-
-      onSnapshot(collection(db, "machine_setups"), (snap) => {
-        const map = { ...state.machineSetups };
-        snap.docs.forEach(d => { map[d.id] = d.data(); });
-        state.machineSetups = map;
-        if (state.user && state.activeTab === "jadwal" && !state.setupModal) render();
-      }, () => {});
-
-      onSnapshot(collection(db, "schedule_releases"), (snap) => {
-        const map = { ...state.releases };
-        snap.docs.forEach(d => { map[d.id] = d.data(); });
-        state.releases = map;
-        if (state.user && state.activeTab === "jadwal" && !state.cellModal) render();
-      }, () => {});
-
-      onSnapshot(collection(db, "production_logs"), (snap) => {
-        if (!snap.empty) {
-          state.logs = snap.docs.map(d => ({ docId: d.id, ...d.data() })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-          if (state.user && state.activeTab === "rekap") render();
-        }
-      }, () => {});
-
-      onSnapshot(collection(db, "targets"), (snap) => {
-        if (!snap.empty) {
-          state.targets = snap.docs.map(d => ({ docId: d.id, ...d.data() }));
-          if (state.user && state.activeTab === "master") render();
-        }
-      }, () => {});
-    }
-
-    // --- AKSI LOGIN & NAVIGASI ---
-    window.handleLoginInput = (val) => {
-      state.loginSearch = val;
-      if (state.loginError) {
-        state.loginError = "";
-        const errBox = document.getElementById("loginErrorBox");
-        if (errBox) {
-          errBox.textContent = "";
-          errBox.classList.add("hidden");
-        }
-      }
-    };
-
-    window.submitLogin = (e) => {
-      if (e) e.preventDefault();
-      const q = state.loginSearch.trim().toLowerCase().replace(/\./g, " ").replace(/\s+/g, " ");
-      if (!q) {
-        state.loginError = "Masukkan Nama Lengkap, Panggilan + Inisial, atau ID yang terdaftar.";
-        render();
-        return;
-      }
-
-      const exactMatches = state.operators.filter(o => {
-        const idNorm = o.id.trim().toLowerCase();
-        const nameNorm = o.name.trim().toLowerCase().replace(/\./g, " ").replace(/\s+/g, " ");
-        const nickNorm = (o.nickname || "").trim().toLowerCase().replace(/\./g, " ").replace(/\s+/g, " ");
-        return idNorm === q || nameNorm === q || (nickNorm && nickNorm === q);
-      });
-
-      let found = null;
-      if (exactMatches.length === 1) {
-        found = exactMatches[0];
-      } else if (exactMatches.length > 1) {
-        state.loginError = "Ada lebih dari 1 karyawan dengan panggilan tersebut. Ketik Nama Lengkap atau ID Anda.";
-        render();
-        return;
-      } else {
-        const prefixMatches = state.operators.filter(o => {
-          const nameNorm = o.name.trim().toLowerCase().replace(/\./g, " ").replace(/\s+/g, " ");
-          const nickNorm = (o.nickname || "").trim().toLowerCase().replace(/\./g, " ").replace(/\s+/g, " ");
-          return nameNorm.startsWith(q) || (nickNorm && nickNorm.startsWith(q));
-        });
-        if (prefixMatches.length === 1) {
-          found = prefixMatches[0];
-        } else if (prefixMatches.length > 1) {
-          state.loginError = "Nama panggilan mirip dengan karyawan lain. Tambahkan inisial belakang (cth: Dian A) atau ID Anda.";
-          render();
-          return;
-        }
-      }
-
-      if (!found) {
-        state.loginError = "Nama atau ID tidak terdaftar di database.";
-        render();
-        return;
-      }
-
-      state.loginError = "";
-      state.loginSearch = "";
-      state.user = normalizeOperator(found);
-
-      if ((state.user.role === "Operator" || state.user.role === "Koordinator") && state.user.group) {
-        const rot = getRotationInfo(state.date);
-        state.shift = rot.getShiftForGroup(state.user.group);
-      }
-      saveUserSession(state.user);
-      render();
-    };
-
-    window.logout = () => {
-      state.user = null;
-      state.loginSearch = "";
-      state.loginError = "";
-      saveUserSession(null);
-      render();
-    };
-
-    window.setFilter = (key, val) => {
-      state[key] = val;
-      render();
-    };
-
-    window.handleOpSearch = (val) => {
-      state.opSearch = val;
-      render();
-      const inp = document.getElementById("opSearchInput");
-      if (inp) {
-        inp.focus();
-        const len = inp.value.length;
-        inp.setSelectionRange(len, len);
-      }
-    };
-
-    window.toggleGroupCollapse = (grpKey) => {
-      state.collapsedGroups[grpKey] = !state.collapsedGroups[grpKey];
-      render();
-    };
-
-    window.stepDate = (delta) => {
-      setFilter("date", shiftDateStr(state.date, delta));
-    };
-
-    function syncCellModalFromDom() {
-      if (!state.cellModal) return;
-      const itemEl = document.getElementById("cellItemInput");
-      const setupEl = document.getElementById("cellSetupNoteInput");
-      const opEl = document.getElementById("cellOperatorSelect");
-      if (itemEl) state.cellModal.item = itemEl.value;
-      if (setupEl) state.cellModal.setupNote = setupEl.value;
-      if (opEl) state.cellModal.operatorId = opEl.value;
-    }
-
-    // --- EDITOR SEL MATRIKS JADWAL (ADMIN / KOORDINATOR / QC) ---
-    window.openCellModal = (unitId, shiftName) => {
-      if (!state.user || !canEditScheduleRole(state.user.role)) {
-        showToast("Akun Anda hanya memiliki mode lihat jadwal.");
-        return;
-      }
-      const unitName = findUnitName(state.division, unitId);
-      const rot = getRotationInfo(state.date);
-      const activeGroup = rot.getGroupForShift(shiftName);
-      const key = getScheduleKey(state.division, shiftName, state.date, unitId);
-      const sc = state.schedules[key] || {
-        item: "",
-        instruction: "",
-        setupNote: "",
-        operatorId: "",
-        status: "OFF"
-      };
-      const setupRec = state.machineSetups[getSetupKey(state.division, unitId)];
-      state.cellModal = {
-        division: state.division,
-        shift: shiftName,
-        activeGroup,
-        unitId,
-        unitName,
-        item: sc.item || "",
-        instruction: sc.instruction || "",
-        setupNote: sc.setupNote || "",
-        operatorId: sc.operatorId || "",
-        status: sc.status || (sc.item ? "Running" : "OFF"),
-        currentMachineSetup: setupRec ? setupRec.setupItem : ""
-      };
-      render();
-    };
-
-    window.closeCellModal = () => {
-      state.cellModal = null;
-      render();
-    };
-
-    window.setCellTag = (tag) => {
-      if (!state.cellModal) return;
-      syncCellModalFromDom();
-      state.cellModal.instruction = state.cellModal.instruction === tag ? "" : tag;
-      if (state.cellModal.instruction && state.cellModal.status === "OFF") {
-        state.cellModal.status = "Running";
-      }
-      render();
-    };
-
-    window.setCellStatus = (st) => {
-      if (!state.cellModal) return;
-      syncCellModalFromDom();
-      state.cellModal.status = st;
-      render();
-    };
-
-    window.applySetupToItem = () => {
-      if (!state.cellModal || !state.cellModal.currentMachineSetup) return;
-      syncCellModalFromDom();
-      state.cellModal.item = state.cellModal.currentMachineSetup;
-      if (!state.cellModal.instruction) state.cellModal.instruction = "MAIN";
-      if (state.cellModal.status === "OFF") state.cellModal.status = "Running";
-      render();
-    };
-
-    window.clearCellSchedule = async () => {
-      const m = state.cellModal;
-      if (!m) return;
-      const key = getScheduleKey(m.division, m.shift, state.date, m.unitId);
-      const cleared = {
-        date: state.date,
-        division: m.division,
-        shift: m.shift,
-        group: m.activeGroup,
-        unitId: m.unitId,
-        unitName: m.unitName,
-        operatorId: "",
-        operatorNameRaw: "",
-        item: "",
-        instruction: "",
-        setupNote: "",
-        status: "OFF",
-        released: false,
-        updatedAt: Date.now()
-      };
-      state.schedules[key] = cleared;
-      state.cellModal = null;
-      render();
-      showToast(`Sel ${m.unitName} (${m.shift}) dikosongkan.`);
-      try {
-        await setDoc(doc(db, "schedules", key), cleared);
-      } catch (err) {
-        showToast("Gagal sinkron hapus ke server: " + err.message);
-      }
-    };
-
-    window.saveCellSchedule = async (e) => {
-      if (e) e.preventDefault();
-      if (!state.cellModal) return;
-      syncCellModalFromDom();
-      const m = state.cellModal;
-      const key = getScheduleKey(m.division, m.shift, state.date, m.unitId);
-      const relKey = getReleaseKey(m.division, m.shift, state.date);
-      const alreadyReleased = !!(state.releases[relKey]?.released || state.schedules[key]?.released);
-
-      const finalItem = String(m.item || "").trim();
-      const finalInst = String(m.instruction || "").trim();
-      const finalSetupNote = String(m.setupNote || "").trim();
-      const finalOpId = String(m.operatorId || "").trim();
-      const matchedOp = finalOpId ? state.operators.find(o => o.id === finalOpId) : null;
-      let finalStatus = m.status || "OFF";
-      if ((finalItem || finalOpId || finalInst) && finalStatus === "OFF") {
-        finalStatus = "Running";
-      }
-
-      const payload = {
-        date: state.date,
-        division: m.division,
-        shift: m.shift,
-        group: m.activeGroup,
-        unitId: m.unitId,
-        unitName: m.unitName,
-        operatorId: finalOpId,
-        operatorNameRaw: matchedOp ? matchedOp.name : "",
-        item: finalItem,
-        instruction: finalInst,
-        setupNote: finalSetupNote,
-        status: finalStatus,
-        released: alreadyReleased,
-        updatedBy: `${state.user.name || state.user.id} (${state.user.role || "Staff"})`,
-        updatedAt: Date.now()
-      };
-
-      state.schedules[key] = payload;
-
-      if (finalSetupNote) {
-        const sKey = getSetupKey(m.division, m.unitId);
-        const sData = { division: m.division, unitId: m.unitId, setupItem: finalSetupNote, updatedAt: Date.now() };
-        state.machineSetups[sKey] = sData;
-        try { await setDoc(doc(db, "machine_setups", sKey), sData); } catch (_) {}
-      }
-
-      state.cellModal = null;
-      render();
-      showToast(`Jadwal ${m.unitName} (${m.shift}) tersimpan.`);
+// ... existing code ... -->
       try {
         await setDoc(doc(db, "schedules", key), payload);
       } catch (err) {
@@ -633,311 +52,36 @@
       }
     };
 
-    // --- FITUR TEMPEL JADWAL LANGSUNG DARI COPY-PASTE GOOGLE SHEET ---
-    function parseTsvGrid(text) {
-      const rows = [];
-      let row = [];
-      let cell = "";
-      let inQuotes = false;
-      const s = String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-      for (let i = 0; i < s.length; i++) {
-        const ch = s[i];
-        if (inQuotes) {
-          if (ch === '"' && s[i + 1] === '"') {
-            cell += '"';
-            i++;
-          } else if (ch === '"') {
-            inQuotes = false;
-          } else {
-            cell += ch;
-          }
-        } else {
-          if (ch === '"') {
-            inQuotes = true;
-          } else if (ch === "\t") {
-            row.push(cell);
-            cell = "";
-          } else if (ch === "\n") {
-            row.push(cell);
-            rows.push(row);
-            row = [];
-            cell = "";
-          } else {
-            cell += ch;
-          }
-        }
-      }
-      if (cell.length > 0 || row.length > 0) {
-        row.push(cell);
-        rows.push(row);
-      }
-      return rows;
-    }
-
-    function matchOperatorByNickname(rawName, activeGroup) {
-      const cleaned = String(rawName || "")
-        .replace(/\([^)]*\)/g, " ")
-        .replace(/\b(wajib\s*main|habiskan\s*sisa|wajib|main|setup|repair|kepala|bawah|atas|kiri|kanan|baru|sisa)\b/gi, " ")
-        .replace(/[.,:;\-\/]+/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-
-      if (!cleaned || cleaned.length < 2) return null;
-      const q = cleaned.toLowerCase();
-
-      const groupPool = state.operators.filter(o => o.role === "Operator" && (!activeGroup || o.group === activeGroup));
-      const pools = groupPool.length > 0 ? [groupPool, state.operators] : [state.operators];
-
-      for (const pool of pools) {
-        const exactNick = pool.filter(o => o.nickname && o.nickname.trim().toLowerCase().replace(/\./g, "") === q);
-        if (exactNick.length === 1) return exactNick[0];
-
-        const exactName = pool.filter(o => o.name.trim().toLowerCase() === q || o.id.trim().toLowerCase() === q);
-        if (exactName.length === 1) return exactName[0];
-
-        const qParts = q.split(" ");
-        if (qParts.length >= 2) {
-          const firstQ = qParts[0];
-          const initQ = qParts[1].charAt(0);
-          const initMatches = pool.filter(o => {
-            const nParts = o.name.trim().toLowerCase().split(/\s+/);
-            return nParts.length >= 2 && nParts[0] === firstQ && nParts[1].startsWith(initQ);
-          });
-          if (initMatches.length === 1) return initMatches[0];
-        }
-
-        const prefixMatches = pool.filter(o => {
-          const nLower = o.name.trim().toLowerCase();
-          const nickLower = (o.nickname || "").trim().toLowerCase();
-          return nLower.startsWith(q + " ") || nLower === q || (nickLower && nickLower.startsWith(q));
-        });
-        if (prefixMatches.length === 1) return prefixMatches[0];
-      }
-      return null;
-    }
-
-    function parsePastedCell(cellText, divisionName, activeGroup) {
-      const raw = String(cellText || "").trim();
-      if (!raw || raw === "-" || /^#(N\/A|REF!|VALUE!|NAME\?|ERROR!)/i.test(raw)) return null;
-
-      if (/^(OFF|LIBUR|REPAIR)$/i.test(raw)) {
-        return {
-          item: raw.toUpperCase() === "REPAIR" ? "REPAIR" : "",
-          instruction: "",
-          setupNote: "",
-          operatorId: "",
-          operatorNameRaw: "",
-          status: raw.toUpperCase() === "REPAIR" ? "Setup" : "OFF"
-        };
-      }
-
-      const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      let item = "";
-      let instruction = "";
-      let setupNote = "";
-      let candidateOpText = "";
-
-      if (divisionName === "Cat Semprot") {
-        const firstLine = lines[0] || "";
-        const parenMatches = firstLine.match(/\(([^)]+)\)/g);
-        if (parenMatches) {
-          instruction = parenMatches.map(x => x.replace(/[()]/g, "").trim()).join(" ");
-        }
-        if (lines.length >= 2) {
-          item = firstLine.replace(/\([^)]*\)/g, "").trim();
-          candidateOpText = lines.slice(1).join(" ");
-        } else {
-          const cleanLine1 = firstLine.replace(/\([^)]*\)/g, "").trim();
-          const words = cleanLine1.split(/\s+/);
-          let foundTrailing = null;
-          let splitIdx = words.length;
-          if (words.length >= 3) {
-            const m2 = matchOperatorByNickname(words.slice(-2).join(" "), activeGroup);
-            if (m2) { foundTrailing = m2; splitIdx = words.length - 2; }
-          }
-          if (!foundTrailing && words.length >= 2) {
-            const m1 = matchOperatorByNickname(words[words.length - 1], activeGroup);
-            if (m1) { foundTrailing = m1; splitIdx = words.length - 1; }
-          }
-          if (foundTrailing) {
-            item = words.slice(0, splitIdx).join(" ");
-            candidateOpText = words.slice(splitIdx).join(" ");
-          } else {
-            item = cleanLine1;
-          }
-        }
-      } else {
-        item = lines[0] || "";
-        for (let i = 1; i < lines.length; i++) {
-          let ln = lines[i];
-          if (/^SETUP\b/i.test(ln)) {
-            setupNote = ln.replace(/^SETUP\s*/i, "").trim();
-            continue;
-          }
-          if (/WAJIB\s*MAIN/i.test(ln)) {
-            instruction = "WAJIB MAIN";
-            ln = ln.replace(/WAJIB\s*MAIN/gi, "").trim();
-          } else if (/MAIN\s*habiskan\s*sisa/i.test(ln)) {
-            instruction = "MAIN habiskan sisa";
-            ln = ln.replace(/MAIN\s*habiskan\s*sisa/gi, "").trim();
-          } else if (/\bMAIN\b/i.test(ln)) {
-            instruction = "MAIN";
-            ln = ln.replace(/\bMAIN\b/gi, "").trim();
-          }
-          if (ln) candidateOpText = candidateOpText ? `${candidateOpText} ${ln}` : ln;
-        }
-      }
-
-      const matchedOp = candidateOpText ? matchOperatorByNickname(candidateOpText, activeGroup) : null;
-      const cleanRawOp = candidateOpText
-        .replace(/\([^)]*\)/g, " ")
-        .replace(/\b(wajib\s*main|habiskan\s*sisa|wajib|main|setup|repair|kepala|bawah|atas|kiri|kanan|baru|sisa)\b/gi, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-
-      return {
-        item: item.trim(),
-        instruction: instruction.trim(),
-        setupNote: setupNote.trim(),
-        operatorId: matchedOp ? matchedOp.id : "",
-        operatorNameRaw: matchedOp ? matchedOp.name : cleanRawOp,
-        status: setupNote && !item ? "Setup" : "Running"
-      };
-    }
-
-    window.openPasteModal = () => {
+    // --- KOSONGKAN SELURUH JADWAL (MULAI DARI NOL) ---
+    window.openClearScheduleModal = () => {
       if (!state.user || !canEditScheduleRole(state.user.role)) return;
-      state.pasteModal = {
-        rawText: "",
-        colOffset: 0
-      };
+      state.clearScheduleConfirm = true;
       render();
     };
 
-    window.closePasteModal = () => {
-      state.pasteModal = null;
+    window.closeClearScheduleModal = () => {
+      state.clearScheduleConfirm = false;
       render();
     };
 
-    window.processPastedSchedule = async (e) => {
-      if (e) e.preventDefault();
-      const m = state.pasteModal;
-      if (!m) return;
-
-      const textEl = document.getElementById("pasteRawTextarea");
-      const offsetEl = document.getElementById("pasteDayOffsetSelect");
-      const rawText = textEl ? textEl.value : m.rawText;
-      const colOffset = offsetEl ? Number(offsetEl.value) : Number(m.colOffset || 0);
-
-      if (!rawText || !rawText.trim()) {
-        showToast("Tempel dulu data yang disalin dari Google Sheet.");
-        return;
-      }
-
-      const grid = parseTsvGrid(rawText);
-      const rot = getRotationInfo(state.date);
-      const shifts = ["PAGI", "SIANG", "MALAM"];
-      let inRotary = false;
-      let rotaryIdx = 0;
-      let inSpray = false;
-      let sprayIdx = 0;
-      let savedCount = 0;
-
-      for (let r = 0; r < grid.length; r++) {
-        const row = grid[r];
-        if (!row || row.length < 2) continue;
-        const colA = String(row[0] || "").trim();
-        const colAUp = colA.toUpperCase();
-
-        if (colAUp === "MESIN" || colAUp === "LINE" || colAUp.startsWith("JADWAL")) {
-          if (colAUp === "LINE") { inSpray = true; inRotary = false; sprayIdx = 0; }
-          continue;
-        }
-
-        let div = "";
-        let unitId = "";
-        let unitName = "";
-
-        const sblMatch = colAUp.replace(/\s+/g, " ").match(/^([ABC])\s*0?(\d{1,2})$/);
-        if (sblMatch && Number(sblMatch[2]) >= 1 && Number(sblMatch[2]) <= 10) {
-          inRotary = false;
-          inSpray = false;
-          div = "Sablon";
-          unitId = `SBL-${sblMatch[1]}${String(Number(sblMatch[2])).padStart(2, "0")}`;
-          unitName = `Line ${sblMatch[1]} - Mesin ${Number(sblMatch[2])}`;
-        } else if (colAUp.includes("ROTARY") || colAUp.includes("ROTARI")) {
-          inRotary = true;
-          inSpray = false;
-          rotaryIdx = 1;
-          div = "ROTARI";
-          unitId = "RTR-01";
-          unitName = findUnitName("ROTARI", unitId);
-        } else if (inRotary && colA === "" && rotaryIdx < 4) {
-          const hasContent = row.slice(1).some(c => String(c || "").trim() !== "");
-          if (hasContent) {
-            rotaryIdx++;
-            div = "ROTARI";
-            unitId = `RTR-0${rotaryIdx}`;
-            unitName = findUnitName("ROTARI", unitId);
-          } else {
-            inRotary = false;
-          }
-        } else if (inSpray || /^LINE/i.test(colAUp) || /^POS\s*\d+/i.test(colAUp)) {
-          inSpray = true;
-          inRotary = false;
-          const posMatch = colAUp.match(/^POS\s*0?(\d{1,2})/);
-          if (posMatch) {
-            sprayIdx = Number(posMatch[1]);
-          } else {
-            const hasContent = row.slice(1).some(c => String(c || "").trim() !== "");
-            if (!colA && !hasContent) continue;
-            sprayIdx++;
-          }
-          div = "Cat Semprot";
-          unitId = `CS-POS-${String(sprayIdx).padStart(2, "0")}`;
-          unitName = `Pos Semprot ${sprayIdx}`;
-        }
-
-        if (!div || !unitId) continue;
-
-        for (let sIdx = 0; sIdx < 3; sIdx++) {
-          const cellVal = row[1 + colOffset + sIdx];
-          if (cellVal === undefined) continue;
-          const sh = shifts[sIdx];
-          const activeGroup = rot.getGroupForShift(sh);
-          const parsed = parsePastedCell(cellVal, div, activeGroup);
-          if (!parsed) continue;
-
-          const key = getScheduleKey(div, sh, state.date, unitId);
-          const payload = {
-            date: state.date,
-            division: div,
-            shift: sh,
-            group: activeGroup,
-            unitId,
-            unitName,
-            operatorId: parsed.operatorId,
-            operatorNameRaw: parsed.operatorNameRaw,
-            item: parsed.item,
-            instruction: parsed.instruction,
-            setupNote: parsed.setupNote,
-            status: parsed.status,
-            released: true,
-            updatedBy: `${state.user.name || state.user.id} (Tempel Sheet)`,
-            updatedAt: Date.now()
-          };
-          state.schedules[key] = payload;
-          savedCount++;
-          try { await setDoc(doc(db, "schedules", key), payload); } catch (_) {}
-        }
-      }
-
-      state.pasteModal = null;
+    window.confirmClearAllSchedules = async () => {
+      state.clearScheduleConfirm = false;
+      state.schedules = {};
+      state.releases = {};
+      state.machineSetups = {};
       render();
-      if (savedCount > 0) {
-        showToast(`${savedCount} sel jadwal berhasil ditempel & dirilis untuk ${state.date}!`);
-      } else {
-        showToast("Tidak ada baris mesin (A 1..C 9 / ROTARY / Line) yang terbaca. Pastikan kolom kode mesin ikut disalin.");
+      showToast("Seluruh isi jadwal dikosongkan.");
+
+      try {
+        const collectionsToClear = ["schedules", "schedule_releases", "machine_setups"];
+        for (const colName of collectionsToClear) {
+          const snap = await getDocs(collection(db, colName));
+          for (const d of snap.docs) {
+            try { await deleteDoc(doc(db, colName, d.id)); } catch (_) {}
+          }
+        }
+      } catch (err) {
+        console.warn("Pembersihan server menunggu kuota/koneksi:", err.message);
       }
     };
 
@@ -985,463 +129,9 @@
       }
     };
 
-    // --- SALIN RENCANA JADWAL DARI HARI KEMARIN ---
-    window.copyFromYesterday = async () => {
-      if (!state.user || !canEditScheduleRole(state.user.role)) return;
-      const yesterday = shiftDateStr(state.date, -1);
-      const rotToday = getRotationInfo(state.date);
-      const units = getMatrixUnits();
-      let copied = 0;
-
-      for (const sh of ["PAGI", "SIANG", "MALAM"]) {
-        const grpToday = rotToday.getGroupForShift(sh);
-        for (const u of units) {
-          const prevKey = getScheduleKey(state.division, sh, yesterday, u.id);
-          const prevSc = state.schedules[prevKey];
-          if (prevSc && (prevSc.item || prevSc.instruction)) {
-            const todayKey = getScheduleKey(state.division, sh, state.date, u.id);
-            const existingToday = state.schedules[todayKey];
-            if (!existingToday || (!existingToday.item && !existingToday.operatorId)) {
-              const newPayload = {
-                date: state.date,
-                division: state.division,
-                shift: sh,
-                group: grpToday,
-                unitId: u.id,
-                unitName: u.name,
-                operatorId: "",
-                operatorNameRaw: "",
-                item: prevSc.item || "",
-                instruction: prevSc.instruction || "MAIN",
-                setupNote: "",
-                status: "Running",
-                released: false
-              };
-              state.schedules[todayKey] = newPayload;
-              copied++;
-              try { await setDoc(doc(db, "schedules", todayKey), newPayload); } catch (_) {}
-            }
-          }
-        }
-      }
-      render();
-      if (copied > 0) {
-        showToast(`${copied} sel rencana item disalin dari ${yesterday}.`);
-      } else {
-        showToast(`Tidak ada jadwal kosong yang disalin dari ${yesterday}.`);
-      }
-    };
-
     // --- RILIS JADWAL KE OPERATOR ---
     window.releaseAllShiftsToday = async () => {
-      if (!state.user || !canEditScheduleRole(state.user.role)) return;
-      const rot = getRotationInfo(state.date);
-      const units = getMatrixUnits();
-      let assignedCount = 0;
-
-      for (const sh of ["PAGI", "SIANG", "MALAM"]) {
-        const activeGroup = rot.getGroupForShift(sh);
-        const coordName = rot.getCoordForShift(sh);
-        const relKey = getReleaseKey(state.division, sh, state.date);
-
-        for (const u of units) {
-          const key = getScheduleKey(state.division, sh, state.date, u.id);
-          const sc = state.schedules[key];
-          if (sc && (sc.operatorId || sc.operatorNameRaw || sc.item || sc.status === "Running")) {
-            const updated = {
-              ...sc,
-              group: activeGroup,
-              coordinator: coordName,
-              released: true,
-              releasedAt: Date.now()
-            };
-            state.schedules[key] = updated;
-            if (sc.operatorId || sc.operatorNameRaw) assignedCount++;
-            try { await setDoc(doc(db, "schedules", key), updated); } catch (_) {}
-          }
-        }
-
-        const relPayload = {
-          date: state.date,
-          division: state.division,
-          shift: sh,
-          group: activeGroup,
-          coordinator: coordName,
-          released: true,
-          releasedBy: `${state.user.name} (${state.user.role})`,
-          releasedAt: Date.now()
-        };
-        state.releases[relKey] = relPayload;
-        try { await setDoc(doc(db, "schedule_releases", relKey), relPayload); } catch (_) {}
-      }
-
-      render();
-      showToast(`Jadwal ${state.division} (Pagi, Siang, Malam) dirilis untuk ${assignedCount} operator.`);
-    };
-
-    // --- POS CAT SEMPROT ---
-    window.createTenSpraySlots = async () => {
-      const rot = getRotationInfo(state.date);
-      for (const sh of ["PAGI", "SIANG", "MALAM"]) {
-        const activeGroup = rot.getGroupForShift(sh);
-        for (let i = 1; i <= 10; i++) {
-          const unitId = `CS-POS-${String(i).padStart(2, '0')}`;
-          const key = getScheduleKey("Cat Semprot", sh, state.date, unitId);
-          if (!state.schedules[key]) {
-            const slot = {
-              date: state.date,
-              division: "Cat Semprot",
-              shift: sh,
-              group: activeGroup,
-              unitId,
-              unitName: `Pos Semprot ${i}`,
-              operatorId: "",
-              operatorNameRaw: "",
-              item: "",
-              instruction: "",
-              status: "OFF",
-              released: false
-            };
-            state.schedules[key] = slot;
-            try { await setDoc(doc(db, "schedules", key), slot); } catch (_) {}
-          }
-        }
-      }
-      render();
-      showToast("10 Pos Cat Semprot (Pagi, Siang, Malam) siap diisi.");
-    };
-
-    window.addOneSpraySlot = async () => {
-      const rot = getRotationInfo(state.date);
-      const currentUnits = getMatrixUnits();
-      const nextNum = currentUnits.length + 1;
-      const unitId = `CS-POS-${String(nextNum).padStart(2, '0')}`;
-      for (const sh of ["PAGI", "SIANG", "MALAM"]) {
-        const key = getScheduleKey("Cat Semprot", sh, state.date, unitId);
-        const slot = {
-          date: state.date,
-          division: "Cat Semprot",
-          shift: sh,
-          group: rot.getGroupForShift(sh),
-          unitId,
-          unitName: `Pos Semprot ${nextNum}`,
-          operatorId: "",
-          operatorNameRaw: "",
-          item: "",
-          instruction: "",
-          status: "OFF",
-          released: false
-        };
-        state.schedules[key] = slot;
-        try { await setDoc(doc(db, "schedules", key), slot); } catch (_) {}
-      }
-      render();
-      showToast(`Pos Semprot ${nextNum} ditambahkan.`);
-    };
-
-    // --- INPUT HASIL PRODUKSI ---
-    window.openOutputModal = (divName, shiftName, unitId) => {
-      const unitName = findUnitName(divName, unitId);
-      const key = getScheduleKey(divName, shiftName, state.date, unitId);
-      const sc = state.schedules[key];
-      const latestItem = sc && sc.item ? sc.item : "";
-      const lockedOpId = state.user.role === "Operator"
-        ? state.user.id
-        : (sc && sc.operatorId ? sc.operatorId : "");
-      state.inputModal = {
-        division: divName,
-        shift: shiftName,
-        unitId,
-        unitName,
-        operatorId: lockedOpId,
-        item: latestItem,
-        ok: "",
-        ng: "",
-        note: ""
-      };
-      render();
-    };
-
-    window.closeOutputModal = () => {
-      state.inputModal = null;
-      render();
-    };
-
-    window.saveOutputLog = async (e) => {
-      e.preventDefault();
-      const m = state.inputModal;
-      if (!m) return;
-      const finalOpId = state.user.role === "Operator" ? state.user.id : (m.operatorId || state.user.id);
-      const opObj = state.operators.find(o => o.id === finalOpId);
-      const rot = getRotationInfo(state.date);
-      const docId = `LOG_${Date.now()}`;
-      const payload = {
-        date: state.date,
-        division: m.division,
-        shift: m.shift,
-        group: rot.getGroupForShift(m.shift),
-        unitId: m.unitId,
-        unitName: m.unitName,
-        operatorId: finalOpId,
-        operatorName: opObj ? opObj.name : state.user.name,
-        item: m.item.trim() || "-",
-        ok: Number(m.ok) || 0,
-        ng: Number(m.ng) || 0,
-        note: m.note || "",
-        submittedBy: state.user.id,
-        timestamp: Date.now()
-      };
-      state.logs.unshift({ docId, ...payload });
-      state.inputModal = null;
-      render();
-      showToast("Laporan hasil produksi berhasil disimpan.");
-      try {
-        await setDoc(doc(db, "production_logs", docId), payload);
-      } catch (err) {
-        console.warn("Firestore log sync:", err.message);
-      }
-    };
-
-    // --- UNDUH REKAP KE CSV (EXCEL / GOOGLE SHEET) ---
-    window.exportRekapCsv = () => {
-      const rows = state.logs.filter(l => {
-        if (l.date !== state.date) return false;
-        if (state.rekapDivision !== "ALL" && l.division !== state.rekapDivision) return false;
-        if (state.rekapShift !== "ALL" && l.shift !== state.rekapShift) return false;
-        return true;
-      });
-      if (rows.length === 0) {
-        showToast("Tidak ada data rekap untuk diunduh pada filter ini.");
-        return;
-      }
-      const header = ["Tanggal", "Divisi", "Shift", "Grup", "Mesin/Pos", "ID Operator", "Nama Operator", "Item", "OK", "NG", "Catatan"];
-      const csvLines = [
-        header.join(","),
-        ...rows.map(r => [
-          r.date,
-          r.division,
-          r.shift,
-          r.group || "",
-          r.unitName,
-          r.operatorId,
-          r.operatorName,
-          r.item,
-          r.ok || 0,
-          r.ng || 0,
-          r.note || ""
-        ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(","))
-      ];
-      const blob = new Blob(["\uFEFF" + csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `Rekap_PRINTING_${state.date}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      showToast("File CSV rekap berhasil diunduh.");
-    };
-
-    // --- MANAJEMEN DATA KARYAWAN / QC / KOORD ---
-    window.addOperator = async (e) => {
-      e.preventDefault();
-      const idEl = document.getElementById("newOpId");
-      const nameEl = document.getElementById("newOpName");
-      const nickEl = document.getElementById("newOpNickname");
-      const groupEl = document.getElementById("newOpGroup");
-      const roleEl = document.getElementById("newOpRole");
-      if (!idEl || !nameEl) return;
-
-      const id = idEl.value.trim().toUpperCase();
-      const name = nameEl.value.trim();
-      const nickname = nickEl ? nickEl.value.trim() : "";
-      const role = normalizeRoleName(roleEl ? roleEl.value : "Operator");
-      const group = (role === "Admin" || role === "QC") ? "ALL" : (groupEl ? groupEl.value : "GRUP A");
-
-      if (!id || !name) return;
-      if (state.operators.some(o => o.id.toLowerCase() === id.toLowerCase())) {
-        showToast(`ID ${id} sudah terdaftar.`);
-        return;
-      }
-
-      const newOp = { id, name, nickname, role, group };
-      state.operators.push(newOp);
-      e.target.reset();
-      render();
-      showToast(`${name} (${id}) berhasil ditambahkan.`);
-      try {
-        await setDoc(doc(db, "operators", id), newOp);
-      } catch (err) {
-        showToast("Gagal sinkron ke server: " + err.message);
-      }
-    };
-
-    window.openEditOpModal = (id) => {
-      const target = state.operators.find(o => o.id === id);
-      if (!target) return;
-      state.editOpModal = {
-        id: target.id,
-        name: target.name || "",
-        nickname: target.nickname || "",
-        role: target.role || "Operator",
-        group: target.group || "GRUP A"
-      };
-      render();
-    };
-
-    window.closeEditOpModal = () => {
-      state.editOpModal = null;
-      render();
-    };
-
-    window.saveEditOperator = async (e) => {
-      if (e) e.preventDefault();
-      const m = state.editOpModal;
-      if (!m) return;
-
-      const nameEl = document.getElementById("editOpNameInput");
-      const nickEl = document.getElementById("editOpNickInput");
-      const groupEl = document.getElementById("editOpGroupInput");
-      const roleEl = document.getElementById("editOpRoleInput");
-
-      const updatedName = nameEl ? nameEl.value.trim() : m.name;
-      const updatedNick = nickEl ? nickEl.value.trim() : m.nickname;
-      const updatedRole = m.id === "ADM-001" ? "Admin" : normalizeRoleName(roleEl ? roleEl.value : m.role);
-      const updatedGroup = (updatedRole === "Admin" || updatedRole === "QC") ? "ALL" : (groupEl ? groupEl.value : m.group);
-
-      if (!updatedName) return;
-
-      const updatedOp = {
-        id: m.id,
-        name: updatedName,
-        nickname: updatedNick,
-        role: updatedRole,
-        group: updatedGroup
-      };
-
-      state.operators = state.operators.map(o => o.id === m.id ? updatedOp : o);
-      if (state.user && state.user.id === m.id) {
-        state.user = normalizeOperator(updatedOp);
-        saveUserSession(state.user);
-      }
-      state.editOpModal = null;
-      render();
-      showToast(`Profil ${updatedName} diperbarui.`);
-      try {
-        await setDoc(doc(db, "operators", m.id), updatedOp);
-      } catch (err) {
-        showToast("Gagal sinkron ke server: " + err.message);
-      }
-    };
-
-    window.askDeleteOperator = (id) => {
-      if (id === "ADM-001") {
-        showToast("Akun Admin utama tidak dapat dihapus.");
-        return;
-      }
-      state.confirmDeleteOp = id;
-      render();
-    };
-
-    window.cancelDeleteOperator = () => {
-      state.confirmDeleteOp = null;
-      render();
-    };
-
-    window.confirmDeleteOperatorAction = async () => {
-      const id = state.confirmDeleteOp;
-      if (!id) return;
-      state.operators = state.operators.filter(o => o.id !== id);
-      state.confirmDeleteOp = null;
-      render();
-      showToast(`Data ${id} dihapus.`);
-      try {
-        await deleteDoc(doc(db, "operators", id));
-      } catch (err) {
-        console.warn("Firestore delete operator:", err.message);
-      }
-    };
-
-    window.addTarget = async (e) => {
-      e.preventDefault();
-      const division = document.getElementById("newTgtDiv").value;
-      const item = document.getElementById("newTgtItem").value.trim();
-      const qty = Number(document.getElementById("newTgtQty").value) || 0;
-      if (!item || !qty) return;
-      const docId = `TGT_${Date.now()}`;
-      state.targets.push({ docId, division, item, qty });
-      render();
-      e.target.reset();
-      showToast("Target produksi tersimpan.");
-      try {
-        await setDoc(doc(db, "targets", docId), { division, item, qty });
-      } catch (err) {
-        console.warn("Firestore target sync:", err.message);
-      }
-    };
-
-    function getMatrixUnits() {
-      if (state.division === "Sablon") {
-        return state.sablonLine === "ALL" ? SABLON_MACHINES : SABLON_MACHINES.filter(m => m.line === state.sablonLine);
-      }
-      if (state.division === "ROTARI") {
-        return ROTARI_MACHINES.map(m => {
-          const scRot = Object.values(state.schedules).find(s => s.date === state.date && s.division === "ROTARI" && s.unitId === m.id && s.unitName);
-          return scRot ? { ...m, name: scRot.unitName } : m;
-        });
-      }
-      const uniqueIds = new Set();
-      const list = [];
-      Object.values(state.schedules)
-        .filter(s => s.date === state.date && s.division === "Cat Semprot")
-        .sort((a, b) => a.unitId.localeCompare(b.unitId))
-        .forEach(s => {
-          if (!uniqueIds.has(s.unitId)) {
-            uniqueIds.add(s.unitId);
-            const num = s.unitId.replace("CS-POS-", "");
-            list.push({ id: s.unitId, shortCode: `POS ${Number(num)}`, name: s.unitName });
-          }
-        });
-      return list;
-    }
-
-    function getEligibleOperatorsForShift(dateStr, shiftName, includeAll = false) {
-      if (includeAll) {
-        return state.operators.filter(o => o.role === "Operator");
-      }
-      const rot = getRotationInfo(dateStr);
-      const activeGroup = rot.getGroupForShift(shiftName);
-      return state.operators.filter(o => o.role === "Operator" && o.group === activeGroup);
-    }
-
-    // --- RENDER TABEL MATRIKS ALA GOOGLE SHEET (ADMIN / KOORDINATOR / QC) ---
-    function renderMatrixSchedule() {
-      const rot = getRotationInfo(state.date);
-      const units = getMatrixUnits();
-      const shifts = ["PAGI", "SIANG", "MALAM"];
-
-      let missingOpCount = 0;
-      let filledCellsCount = 0;
-      units.forEach(u => {
-        shifts.forEach(sh => {
-          const sc = state.schedules[getScheduleKey(state.division, sh, state.date, u.id)];
-          if (sc && (sc.item || sc.operatorId || sc.operatorNameRaw)) {
-            filledCellsCount++;
-            if (sc.item && !(sc.operatorId || sc.operatorNameRaw)) missingOpCount++;
-          }
-        });
-      });
-
-      const displayedUnits = state.onlyNeedsOp
-        ? units.filter(u => shifts.some(sh => {
-            const sc = state.schedules[getScheduleKey(state.division, sh, state.date, u.id)];
-            return sc && sc.item && !(sc.operatorId || sc.operatorNameRaw);
-          }))
-        : units;
-
-      const allReleased = shifts.every(sh => state.releases[getReleaseKey(state.division, sh, state.date)]?.released);
-
+// ... existing code ... -->
       return `
         <div class="space-y-3">
           <div class="bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200/80 space-y-2.5">
@@ -1454,41 +144,41 @@
               `).join("")}
             </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-xl p-1 flex-1 min-w-[210px]">
-                <button type="button" onclick="stepDate(-1)" class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 active:bg-slate-100">◀</button>
-                <div class="flex-1 flex items-center justify-center gap-1.5 px-1">
-                  <span class="text-xs font-extrabold text-indigo-600">${rot.dayName},</span>
-                  <input type="date" value="${state.date}" onchange="setFilter('date', this.value)"
-                    class="text-xs font-bold text-slate-900 bg-transparent focus:outline-none" />
-                </div>
-                <button type="button" onclick="stepDate(1)" class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 active:bg-slate-100">▶</button>
+            <div class="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-xl p-1 w-full">
+              <button type="button" onclick="stepDate(-1)" class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 active:bg-slate-100">◀</button>
+              <div class="flex-1 flex items-center justify-center gap-1.5 px-1">
+                <span class="text-xs font-extrabold text-indigo-600">${rot.dayName},</span>
+                <input type="date" value="${state.date}" onchange="setFilter('date', this.value)"
+                  class="text-xs font-bold text-slate-900 bg-transparent focus:outline-none" />
               </div>
-
-              ${state.division === "Sablon" ? `
-                <select onchange="setFilter('sablonLine', this.value)"
-                  class="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 bg-slate-50 focus:outline-none focus:border-indigo-500">
-                  <option value="Line A" ${state.sablonLine === 'Line A' ? 'selected' : ''}>Line A (10)</option>
-                  <option value="Line B" ${state.sablonLine === 'Line B' ? 'selected' : ''}>Line B (10)</option>
-                  <option value="Line C" ${state.sablonLine === 'Line C' ? 'selected' : ''}>Line C (9)</option>
-                  <option value="ALL" ${state.sablonLine === 'ALL' ? 'selected' : ''}>Semua (29)</option>
-                </select>
-              ` : ""}
+              <button type="button" onclick="stepDate(1)" class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 active:bg-slate-100">▶</button>
             </div>
+
+            ${state.division === "Sablon" ? `
+              <div class="grid grid-cols-4 gap-1.5">
+                ${[
+                  { id: "Line A", label: "Line A" },
+                  { id: "Line B", label: "Line B" },
+                  { id: "Line C", label: "Line C" },
+                  { id: "ALL", label: "Semua (29)" }
+                ].map(ln => `
+                  <button type="button" onclick="setFilter('sablonLine','${ln.id}')"
+                    class="py-2 px-1 rounded-xl text-xs font-extrabold border transition ${state.sablonLine === ln.id ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">
+                    ${ln.label}
+                  </button>
+                `).join("")}
+              </div>
+            ` : ""}
 
             <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-100">
               <div class="flex items-center gap-1.5 flex-wrap">
-                <button type="button" onclick="openPasteModal()"
-                  class="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold transition">
-                  Tempel dari Sheet
-                </button>
-                <button type="button" onclick="copyFromYesterday()"
-                  class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition">
-                  Salin Kemarin
-                </button>
                 <button type="button" onclick="setFilter('onlyNeedsOp', ${!state.onlyNeedsOp})"
                   class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${state.onlyNeedsOp ? 'bg-amber-500 text-white border-amber-600' : missingOpCount > 0 ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-slate-50 text-slate-500 border-slate-200'}">
                   ${missingOpCount > 0 ? `${missingOpCount} Butuh Op` : 'Op Lengkap'}
+                </button>
+                <button type="button" onclick="openClearScheduleModal()"
+                  class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[11px] font-bold transition">
+                  Kosongkan
                 </button>
               </div>
 
@@ -1511,12 +201,44 @@
               </div>
             ` : ""}
           </div>
+    // --- MODAL KONFIRMASI KOSONGKAN JADWAL ---
+    function renderClearScheduleModal() {
+      if (!state.clearScheduleConfirm) return "";
+      return `
+        <div class="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl border border-slate-100">
+            <div class="space-y-1.5">
+              <div class="text-[11px] font-extrabold text-rose-600 uppercase">RESET ISI JADWAL</div>
+              <h3 class="font-black text-base text-slate-900">Kosongkan Semua Jadwal?</h3>
+              <p class="text-xs text-slate-600 leading-relaxed">
+                Seluruh data jadwal lama di aplikasi dan server akan dibersihkan agar Anda bisa mulai mengisi jadwal baru dari nol.
+              </p>
+            </div>
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <button type="button" onclick="closeClearScheduleModal()"
+                class="py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs">
+                Batal
+              </button>
+              <button type="button" onclick="confirmClearAllSchedules()"
+                class="py-2.5 rounded-xl bg-rose-600 active:bg-rose-700 text-white font-bold text-xs shadow-xs">
+                Ya, Kosongkan
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
 
-          ${displayedUnits.length === 0 ? `
-            <div class="bg-white p-6 rounded-2xl border border-slate-200/80 text-center space-y-3 shadow-sm">
-              <div class="text-sm font-bold text-slate-700">
-                ${state.onlyNeedsOp ? "Semua mesin sudah terisi nama operator!" : "Belum Ada Unit / Pos Terdaftar"}
-              </div>
+    // --- MODAL EDIT SEL MATRIKS ---
+    function renderCellModal() {
+// ... existing code ... -->
+            <div>
+              <label for="editOpNickInput" class="block text-xs font-bold text-indigo-700 mb-1">Panggilan / Inisial (Opsional)</label>
+              <input id="editOpNickInput" type="text" value="${esc(m.nickname)}"
+                placeholder="Contoh: Dian A atau Vita D"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50/40 text-sm font-semibold text-slate-900 focus:outline-none focus:border-indigo-500" />
+              <p class="text-[11px] text-slate-500 mt-1">Digunakan operator untuk login singkat di aplikasi.</p>
+            </div>
               <p class="text-xs text-slate-500">
                 ${state.onlyNeedsOp ? "Ketuk tombol filter di atas untuk menampilkan semua mesin kembali." : "Tekan tombol di bawah untuk membuat pos Cat Semprot hari ini."}
               </p>
@@ -2579,42 +1301,43 @@
               Keluar
             </button>
           </header>
-
-          <nav class="max-w-3xl mx-auto px-3.5 pb-2.5">
-            <div class="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
-              <button type="button" onclick="setFilter('activeTab','jadwal')"
-                class="flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition ${state.activeTab === 'jadwal' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
-                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
-                </svg>
-                <span>${state.user.role === "Operator" ? "Tugas Saya" : "Jadwal"}</span>
-              </button>
-
-              <button type="button" onclick="setFilter('activeTab','rekap')"
-                class="flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition ${state.activeTab === 'rekap' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
-                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-                </svg>
-                <span>Rekap</span>
-              </button>
-
-              <button type="button" onclick="setFilter('activeTab','master')"
-                class="flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition ${state.activeTab === 'master' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
-                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
-                </svg>
-                <span>Data & Target</span>
-              </button>
-            </div>
-          </nav>
         </div>
 
         <main class="max-w-3xl mx-auto p-3.5">
           ${state.activeTab === "jadwal" ? renderJadwal() : state.activeTab === "rekap" ? renderRekap() : renderMaster()}
         </main>
+
+        <nav class="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]">
+          <div class="max-w-3xl mx-auto grid grid-cols-3 px-2 py-1.5">
+            <button type="button" onclick="setFilter('activeTab','jadwal')"
+              class="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition ${state.activeTab === 'jadwal' ? 'text-indigo-600 bg-indigo-50/80 font-extrabold' : 'text-slate-500 hover:text-slate-800 font-semibold'}">
+              <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+              </svg>
+              <span class="text-[11px]">${state.user.role === "Operator" ? "Tugas Saya" : "Jadwal"}</span>
+            </button>
+
+            <button type="button" onclick="setFilter('activeTab','rekap')"
+              class="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition ${state.activeTab === 'rekap' ? 'text-indigo-600 bg-indigo-50/80 font-extrabold' : 'text-slate-500 hover:text-slate-800 font-semibold'}">
+              <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+              </svg>
+              <span class="text-[11px]">Rekap</span>
+            </button>
+
+            <button type="button" onclick="setFilter('activeTab','master')"
+              class="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition ${state.activeTab === 'master' ? 'text-indigo-600 bg-indigo-50/80 font-extrabold' : 'text-slate-500 hover:text-slate-800 font-semibold'}">
+              <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+              </svg>
+              <span class="text-[11px]">Data & Target</span>
+            </button>
+          </div>
+        </nav>
+
         ${renderCellModal()}
         ${renderSetupModal()}
-        ${renderPasteModal()}
+        ${renderClearScheduleModal()}
         ${renderEditOpModal()}
         ${renderModal()}
         <div id="toastContainer"></div>
