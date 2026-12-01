@@ -10,7 +10,7 @@
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      background-color: #f8fafc;
+      background-color: #fafafa;
       color: #0f172a;
       margin: 0;
       padding-bottom: 88px;
@@ -23,6 +23,23 @@
       position: sticky;
       left: 0;
       z-index: 10;
+    }
+    .ig-story-ring {
+      background: linear-gradient(45deg, #feda75 0%, #fa7e1e 25%, #d62976 55%, #962fbf 80%, #4f5bd5 100%);
+    }
+    .ig-btn-primary {
+      background-color: #0095f6;
+      color: #ffffff;
+    }
+    .ig-btn-primary:hover {
+      background-color: #1877f2;
+    }
+    .ig-btn-secondary {
+      background-color: #efefef;
+      color: #0f172a;
+    }
+    .ig-btn-secondary:hover {
+      background-color: #e2e8f0;
     }
   </style>
 </head>
@@ -190,11 +207,19 @@
         .replace(/"/g, "&quot;");
     }
 
+    function getInitials(name) {
+      const clean = String(name || "PR").replace(/\([^)]*\)/g, "").trim();
+      const parts = clean.split(/\s+/).filter(Boolean);
+      if (parts.length === 0) return "PR";
+      if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+      return (parts[0][0] + parts[1][0]).toUpperCase();
+    }
+
     function showToast(msg) {
       const container = document.getElementById("toastContainer");
       if (!container) return;
       const el = document.createElement("div");
-      el.className = "fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-lg whitespace-nowrap max-w-[92vw] truncate";
+      el.className = "fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-neutral-900/95 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg whitespace-nowrap max-w-[92vw] truncate";
       el.textContent = msg;
       container.appendChild(el);
       setTimeout(() => {
@@ -283,7 +308,6 @@
       if (state.division === "ROTARI") {
         return ROTARI_MACHINES;
       }
-      // Cat Semprot: minimal 10 pos atau menyesuaikan slot terbesar yang ada pada tanggal aktif
       let maxSlot = state.spraySlotsCount;
       Object.values(state.schedules).forEach(sc => {
         if (sc.division === "Cat Semprot" && sc.date === state.date && sc.unitId) {
@@ -334,7 +358,6 @@
 
         await signInAnonymously(auth);
 
-        // Listener Operators
         onSnapshot(collection(db, "operators"), async (snap) => {
           if (snap.empty) {
             const deletedSeeds = getDeletedSeedIds();
@@ -367,7 +390,6 @@
           console.warn("Firestore operators listener:", err.message);
         });
 
-        // Listener Targets
         onSnapshot(collection(db, "targets"), (snap) => {
           const list = [];
           snap.forEach(d => list.push({ id: d.id, ...d.data() }));
@@ -377,7 +399,6 @@
           console.warn("Firestore targets listener:", err.message);
         });
 
-        // Listener Schedules
         onSnapshot(collection(db, "schedules"), (snap) => {
           const map = {};
           snap.forEach(d => {
@@ -389,7 +410,6 @@
           console.warn("Firestore schedules listener:", err.message);
         });
 
-        // Listener Schedule Releases
         onSnapshot(collection(db, "schedule_releases"), (snap) => {
           const map = {};
           snap.forEach(d => {
@@ -401,7 +421,6 @@
           console.warn("Firestore releases listener:", err.message);
         });
 
-        // Listener Machine Setups
         onSnapshot(collection(db, "machine_setups"), (snap) => {
           const map = {};
           snap.forEach(d => {
@@ -413,7 +432,6 @@
           console.warn("Firestore setups listener:", err.message);
         });
 
-        // Listener Production Logs
         onSnapshot(collection(db, "production_logs"), (snap) => {
           const list = [];
           snap.forEach(d => list.push({ id: d.id, ...d.data() }));
@@ -616,7 +634,6 @@
 
       state.schedules[key] = payload;
 
-      // Jika ada rencana SETUP berikutnya, perbarui juga status Mesin Ter-Setup
       if (setupVal) {
         const sKey = getSetupKey(m.division, m.unitId);
         const sData = {
@@ -1049,31 +1066,17 @@
           }))
         : rawUnits;
 
-      const allReleased = shifts.every(sh => {
-        const rel = state.releases[getReleaseKey(state.division, sh, state.date)];
-        return rel && rel.released;
-      });
-
       return `
         <div class="space-y-3">
-          <div class="bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200/80 space-y-2.5">
-            <div class="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
-              ${["Sablon", "Cat Semprot", "ROTARI"].map(d => `
-                <button type="button" onclick="setFilter('division','${d}')"
-                  class="py-2 rounded-lg text-xs font-bold transition ${state.division === d ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
-                  ${d}
-                </button>
-              `).join("")}
-            </div>
-
-            <div class="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-xl p-1 w-full">
-              <button type="button" onclick="stepDate(-1)" class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 active:bg-slate-100">◀</button>
+          <div class="bg-white p-3 rounded-2xl border border-[#dbdbdb]/80 space-y-2.5">
+            <div class="flex items-center gap-1.5 bg-[#fafafa] border border-[#dbdbdb]/80 rounded-xl p-1 w-full">
+              <button type="button" onclick="stepDate(-1)" class="w-8 h-8 rounded-lg bg-white border border-slate-200/80 text-xs font-bold text-slate-700 active:bg-slate-100 flex items-center justify-center">◀</button>
               <div class="flex-1 flex items-center justify-center gap-1.5 px-1">
-                <span class="text-xs font-extrabold text-indigo-600">${rot.dayName},</span>
+                <span class="text-xs font-bold text-[#0095f6]">${rot.dayName},</span>
                 <input type="date" value="${state.date}" onchange="setFilter('date', this.value)"
                   class="text-xs font-bold text-slate-900 bg-transparent focus:outline-none" />
               </div>
-              <button type="button" onclick="stepDate(1)" class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 active:bg-slate-100">▶</button>
+              <button type="button" onclick="stepDate(1)" class="w-8 h-8 rounded-lg bg-white border border-slate-200/80 text-xs font-bold text-slate-700 active:bg-slate-100 flex items-center justify-center">▶</button>
             </div>
 
             ${state.division === "Sablon" ? `
@@ -1085,39 +1088,29 @@
                   { id: "ALL", label: "Semua (29)" }
                 ].map(ln => `
                   <button type="button" onclick="setFilter('sablonLine','${ln.id}')"
-                    class="py-2 px-1 rounded-xl text-xs font-extrabold border transition ${state.sablonLine === ln.id ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">
+                    class="py-2 px-1 rounded-xl text-xs font-bold transition ${state.sablonLine === ln.id ? 'ig-btn-primary shadow-xs' : 'ig-btn-secondary'}">
                     ${ln.label}
                   </button>
                 `).join("")}
               </div>
             ` : ""}
 
-            <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-100">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <button type="button" onclick="setFilter('onlyNeedsOp', ${!state.onlyNeedsOp})"
-                  class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${state.onlyNeedsOp ? 'bg-amber-500 text-white border-amber-600' : missingOpCount > 0 ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-slate-50 text-slate-500 border-slate-200'}">
-                  ${missingOpCount > 0 ? `${missingOpCount} Butuh Op` : 'Op Lengkap'}
-                </button>
-                <button type="button" onclick="openClearScheduleModal()"
-                  class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[11px] font-bold transition">
-                  Kosongkan
-                </button>
-              </div>
-
-              <button type="button" onclick="releaseAllShiftsToday()"
-                class="px-3.5 py-1.5 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white text-xs font-bold shadow-xs transition">
-                ${allReleased ? "Update & Rilis" : "Rilis Jadwal"}
+            <div class="flex items-center justify-between gap-2 pt-0.5">
+              <button type="button" onclick="setFilter('onlyNeedsOp', ${!state.onlyNeedsOp})"
+                class="px-3 py-1.5 rounded-full text-[11px] font-bold transition ${state.onlyNeedsOp ? 'bg-amber-500 text-white' : missingOpCount > 0 ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-[#efefef] text-slate-600'}">
+                ${missingOpCount > 0 ? `● ${missingOpCount} Butuh Operator` : '✓ Semua Operator Terisi'}
               </button>
+              <span class="text-[11px] font-medium text-slate-400">${filledCellsCount} sel aktif</span>
             </div>
 
             ${state.division === "Cat Semprot" ? `
               <div class="grid grid-cols-2 gap-2 pt-0.5">
                 <button type="button" onclick="createTenSpraySlots()"
-                  class="py-2 px-3 rounded-xl bg-indigo-600 active:bg-indigo-700 text-white text-xs font-bold shadow-xs">
+                  class="py-2 px-3 rounded-xl ig-btn-primary text-xs font-bold">
                   + Buat 10 Pos
                 </button>
                 <button type="button" onclick="addOneSpraySlot()"
-                  class="py-2 px-3 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold">
+                  class="py-2 px-3 rounded-xl ig-btn-secondary text-xs font-bold">
                   + Tambah 1 Pos
                 </button>
               </div>
@@ -1125,7 +1118,7 @@
           </div>
 
           ${displayedUnits.length === 0 ? `
-            <div class="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-2 shadow-xs">
+            <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 p-6 text-center space-y-2">
               <div class="text-sm font-bold text-slate-800">
                 ${state.onlyNeedsOp ? "Semua mesin yang dijadwalkan sudah terisi operator" : "Belum ada pos kerja ditampilkan"}
               </div>
@@ -1134,49 +1127,49 @@
               </p>
               ${!state.onlyNeedsOp && state.division === "Cat Semprot" ? `
                 <button type="button" onclick="createTenSpraySlots()"
-                  class="px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold shadow-sm">
+                  class="px-4 py-2.5 rounded-xl ig-btn-primary text-xs font-bold">
                   + Buat 10 Pos Cat Semprot
                 </button>
               ` : ""}
             </div>
           ` : `
-            <div class="bg-white rounded-2xl border border-slate-300 shadow-sm overflow-hidden">
+            <div class="bg-white rounded-2xl border border-[#dbdbdb]/90 overflow-hidden">
               <div class="overflow-x-auto">
                 <table class="w-full border-collapse text-center min-w-[680px]">
                   <thead>
-                    <tr class="bg-indigo-100/80 text-slate-900 border-b border-slate-300">
-                      <th rowspan="2" class="sticky-col bg-indigo-100 border-r border-slate-300 px-2.5 py-2 text-xs font-black uppercase tracking-wider w-[74px]">
+                    <tr class="bg-[#fafafa] text-slate-900 border-b border-[#dbdbdb]/80">
+                      <th rowspan="2" class="sticky-col bg-[#fafafa] border-r border-[#dbdbdb]/80 px-2.5 py-2 text-xs font-extrabold uppercase tracking-wider w-[74px]">
                         MESIN
                       </th>
-                      <th colspan="3" class="border-r border-slate-300 py-1.5 px-2 text-xs font-black uppercase tracking-wide text-indigo-950">
+                      <th colspan="3" class="border-r border-[#dbdbdb]/80 py-1.5 px-2 text-xs font-extrabold uppercase tracking-wide text-slate-800">
                         Jadwal ${esc(state.division)} • ${rot.dayName}, ${state.date}
                       </th>
-                      <th rowspan="2" class="bg-indigo-100/90 px-2.5 py-2 text-[11px] font-black uppercase tracking-wide w-[135px]">
+                      <th rowspan="2" class="bg-[#fafafa] px-2.5 py-2 text-[11px] font-extrabold uppercase tracking-wide w-[135px]">
                         MESIN TER-SETUP
                       </th>
                     </tr>
-                    <tr class="bg-indigo-50/90 border-b border-slate-300 text-[11px]">
+                    <tr class="bg-white border-b border-[#dbdbdb]/80 text-[11px]">
                       ${shifts.map(sh => {
                         const grp = rot.getGroupForShift(sh);
                         const coord = rot.getCoordForShift(sh);
                         return `
-                          <th class="border-r border-slate-300 py-1.5 px-2 w-[155px]">
+                          <th class="border-r border-[#dbdbdb]/80 py-1.5 px-2 w-[155px]">
                             <div class="font-extrabold text-slate-900">${sh}</div>
-                            <div class="text-[10px] font-bold text-indigo-700">${grp} • ${esc(coord)}</div>
+                            <div class="text-[10px] font-semibold text-[#0095f6]">${grp} • ${esc(coord)}</div>
                           </th>
                         `;
                       }).join("")}
                     </tr>
                   </thead>
-                  <tbody class="divide-y divide-slate-300">
+                  <tbody class="divide-y divide-[#dbdbdb]/70">
                     ${displayedUnits.map(u => {
                       const setupRec = state.machineSetups[getSetupKey(state.division, u.id)];
                       const setupText = setupRec ? setupRec.setupItem : "";
                       return `
                         <tr>
-                          <td class="sticky-col bg-indigo-50/90 border-r border-slate-300 px-2 py-2.5 align-middle">
-                            <div class="font-black text-xs text-slate-900">${esc(u.shortCode)}</div>
-                            ${state.division !== "Sablon" ? `<div class="text-[9px] font-semibold text-slate-500 leading-tight mt-0.5">${esc(u.name)}</div>` : ""}
+                          <td class="sticky-col bg-[#fafafa] border-r border-[#dbdbdb]/80 px-2 py-2.5 align-middle">
+                            <div class="font-extrabold text-xs text-slate-900">${esc(u.shortCode)}</div>
+                            ${state.division !== "Sablon" ? `<div class="text-[9px] font-medium text-slate-500 leading-tight mt-0.5">${esc(u.name)}</div>` : ""}
                           </td>
 
                           ${shifts.map(sh => {
@@ -1188,35 +1181,35 @@
                             const isUnlinkedRawName = !sc.operatorId && !!sc.operatorNameRaw;
                             const needsOp = !!(sc.item && !hasOperator);
                             const cellBg = needsOp
-                              ? "bg-amber-50 active:bg-amber-100"
+                              ? "bg-amber-50/80 active:bg-amber-100"
                               : sc.status === "Setup"
-                              ? "bg-purple-50/70 active:bg-purple-100"
+                              ? "bg-purple-50/60 active:bg-purple-100"
                               : sc.item || hasOperator
-                              ? "bg-white active:bg-indigo-50"
-                              : "bg-slate-50/40 active:bg-slate-100";
+                              ? "bg-white active:bg-sky-50"
+                              : "bg-[#fafafa]/60 active:bg-slate-100";
 
                             const instColor = (sc.instruction || "").toUpperCase().includes("SETUP")
-                              ? "text-purple-700"
-                              : "text-rose-600";
+                              ? "text-purple-600"
+                              : "text-rose-500";
 
                             return `
-                              <td onclick="openCellModal('${u.id}','${sh}')" class="border-r border-slate-300 p-0 align-middle cursor-pointer ${cellBg}">
+                              <td onclick="openCellModal('${u.id}','${sh}')" class="border-r border-[#dbdbdb]/70 p-0 align-middle cursor-pointer ${cellBg}">
                                 <button type="button" onclick="event.stopPropagation(); openCellModal('${u.id}','${sh}')"
                                   class="w-full h-full min-h-[58px] p-2 flex flex-col items-center justify-center text-center focus:outline-none">
                                   ${(!sc.item && !sc.instruction && !hasOperator && !sc.setupNote) ? `
-                                    <span class="text-[11px] font-semibold text-slate-400">+ Isi</span>
+                                    <span class="text-[11px] font-medium text-slate-400">+ Isi</span>
                                   ` : `
                                     <div class="space-y-0.5 leading-tight">
                                       ${sc.item ? `<div class="text-[11px] font-extrabold text-slate-900 uppercase">${esc(sc.item)}</div>` : ""}
-                                      ${sc.instruction ? `<div class="text-[10px] font-extrabold ${instColor}">${esc(sc.instruction)}</div>` : ""}
-                                      ${sc.setupNote ? `<div class="text-[10px] font-bold text-purple-700">SETUP ${esc(sc.setupNote)}</div>` : ""}
+                                      ${sc.instruction ? `<div class="text-[10px] font-bold ${instColor}">${esc(sc.instruction)}</div>` : ""}
+                                      ${sc.setupNote ? `<div class="text-[10px] font-semibold text-purple-600">SETUP ${esc(sc.setupNote)}</div>` : ""}
                                       ${opLabel ? `
-                                        <div class="text-[11px] font-bold ${isUnlinkedRawName ? 'text-orange-600' : 'text-amber-700'} pt-0.5">
+                                        <div class="text-[11px] font-bold ${isUnlinkedRawName ? 'text-orange-600' : 'text-[#0095f6]'} pt-0.5">
                                           ${esc(opLabel)}${isUnlinkedRawName ? ' ?' : ''}
                                         </div>
                                       ` : sc.item ? `
-                                        <div class="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[9px] font-extrabold">
-                                          Isi Operator
+                                        <div class="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-amber-200/90 text-amber-950 text-[9px] font-bold">
+                                          Pilih Operator
                                         </div>
                                       ` : ""}
                                     </div>
@@ -1226,7 +1219,7 @@
                             `;
                           }).join("")}
 
-                          <td onclick="openSetupModal('${u.id}')" class="p-0 align-middle cursor-pointer bg-white active:bg-indigo-50">
+                          <td onclick="openSetupModal('${u.id}')" class="p-0 align-middle cursor-pointer bg-white active:bg-sky-50">
                             <button type="button" onclick="event.stopPropagation(); openSetupModal('${u.id}')"
                               class="w-full h-full min-h-[58px] p-2 flex flex-col items-center justify-center text-center focus:outline-none">
                               ${setupText ? `
@@ -1243,9 +1236,8 @@
                 </table>
               </div>
             </div>
-            <div class="text-[11px] text-slate-400 px-1 flex items-center justify-between">
-              <span>Ketuk sel untuk mengisi item & memilih operator</span>
-              <span>${filledCellsCount} sel terisi</span>
+            <div class="text-[11px] text-slate-400 px-1 text-center">
+              Ketuk kotak mesin untuk mengatur item kerja & memilih operator
             </div>
           `}
         </div>
@@ -1256,22 +1248,22 @@
     function renderClearScheduleModal() {
       if (!state.clearScheduleConfirm) return "";
       return `
-        <div class="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl border border-slate-100">
-            <div class="space-y-1.5">
-              <div class="text-[11px] font-extrabold text-rose-600 uppercase">RESET ISI JADWAL</div>
-              <h3 class="font-black text-base text-slate-900">Kosongkan Semua Jadwal?</h3>
-              <p class="text-xs text-slate-600 leading-relaxed">
+        <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl">
+            <div class="text-center space-y-1.5 pt-1">
+              <div class="w-11 h-11 rounded-full bg-rose-50 text-rose-500 flex items-center justify-center mx-auto font-black text-lg">!</div>
+              <h3 class="font-bold text-base text-slate-900">Kosongkan Semua Jadwal?</h3>
+              <p class="text-xs text-slate-500 leading-relaxed">
                 Seluruh data jadwal lama di aplikasi dan server akan dibersihkan agar Anda bisa mulai mengisi jadwal baru dari nol.
               </p>
             </div>
             <div class="grid grid-cols-2 gap-2 pt-1">
               <button type="button" onclick="closeClearScheduleModal()"
-                class="py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs">
+                class="py-2.5 rounded-xl ig-btn-secondary font-bold text-xs">
                 Batal
               </button>
               <button type="button" onclick="confirmClearAllSchedules()"
-                class="py-2.5 rounded-xl bg-rose-600 active:bg-rose-700 text-white font-bold text-xs shadow-xs">
+                class="py-2.5 rounded-xl bg-rose-500 active:bg-rose-600 text-white font-bold text-xs">
                 Ya, Kosongkan
               </button>
             </div>
@@ -1291,21 +1283,21 @@
       const divTargets = state.targets.filter(t => t.division === m.division);
 
       return `
-        <div class="fixed inset-0 bg-slate-900/50 z-50 flex items-start justify-center p-3 pt-5 overflow-y-auto">
-          <form onsubmit="saveCellSchedule(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl border border-slate-100">
+        <div class="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-3 pt-5 overflow-y-auto">
+          <form onsubmit="saveCellSchedule(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <div class="text-[11px] font-extrabold text-indigo-600 uppercase">${esc(m.division)} • Shift ${m.shift} (${m.activeGroup})</div>
-                <h3 class="font-black text-base text-slate-900">${esc(m.unitName)}</h3>
+                <div class="text-[11px] font-bold text-[#0095f6] uppercase">${esc(m.division)} • Shift ${m.shift} (${m.activeGroup})</div>
+                <h3 class="font-extrabold text-base text-slate-900">${esc(m.unitName)}</h3>
               </div>
-              <button type="button" onclick="closeCellModal()" class="w-9 h-9 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+              <button type="button" onclick="closeCellModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold flex items-center justify-center">✕</button>
             </div>
 
             <div>
               <div class="flex items-center justify-between mb-1">
                 <label for="cellItemInput" class="text-xs font-bold text-slate-700">Nama Item / Produk</label>
                 ${m.currentMachineSetup ? `
-                  <button type="button" onclick="applySetupToItem()" class="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-lg border border-indigo-200">
+                  <button type="button" onclick="applySetupToItem()" class="text-[10px] font-bold text-[#0095f6] bg-sky-50 px-2.5 py-0.5 rounded-full">
                     Ambil Ter-Setup: ${esc(m.currentMachineSetup)}
                   </button>
                 ` : ""}
@@ -1313,18 +1305,18 @@
               <input id="cellItemInput" type="text" list="cellItemList" value="${esc(m.item)}"
                 oninput="state.cellModal.item = this.value" onchange="state.cellModal.item = this.value"
                 placeholder="Ketik nama item..."
-                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm font-semibold uppercase focus:outline-none focus:border-indigo-500" />
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] focus:bg-white text-slate-900 text-sm font-semibold uppercase focus:outline-none focus:border-[#0095f6]" />
               <datalist id="cellItemList">
                 ${divTargets.map(t => `<option value="${esc(t.item)}"></option>`).join("")}
               </datalist>
             </div>
 
             <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1.5">Instruksi Jalan (1-Klik)</label>
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">Instruksi Jalan</label>
               <div class="flex flex-wrap gap-1.5">
                 ${quickTags.map(tag => `
                   <button type="button" onclick="setCellTag('${tag}')"
-                    class="px-2.5 py-1.5 rounded-xl text-xs font-extrabold border transition ${m.instruction === tag ? 'bg-rose-600 text-white border-rose-600' : 'bg-rose-50 text-rose-700 border-rose-200'}">
+                    class="px-3 py-1.5 rounded-full text-xs font-bold transition ${m.instruction === tag ? 'bg-rose-500 text-white' : 'bg-rose-50 text-rose-600'}">
                     ${tag}
                   </button>
                 `).join("")}
@@ -1336,13 +1328,13 @@
               <input id="cellSetupNoteInput" type="text" value="${esc(m.setupNote)}"
                 oninput="state.cellModal.setupNote = this.value" onchange="state.cellModal.setupNote = this.value"
                 placeholder="Contoh: BAK TRUCK SCHOOL"
-                class="w-full px-3.5 py-2 rounded-xl border border-purple-200 bg-purple-50/40 text-slate-900 text-sm font-semibold uppercase focus:outline-none focus:border-purple-500" />
+                class="w-full px-3.5 py-2 rounded-xl border border-purple-200 bg-purple-50/30 text-slate-900 text-sm font-semibold uppercase focus:outline-none focus:border-purple-500" />
             </div>
 
             <div>
               <label for="cellOperatorSelect" class="block text-xs font-bold text-slate-700 mb-1">Pilih Operator (${m.activeGroup} • Shift ${m.shift})</label>
               <select id="cellOperatorSelect" onchange="state.cellModal.operatorId = this.value"
-                class="w-full px-3 py-2.5 rounded-xl border border-amber-300 bg-amber-50/50 text-sm font-bold text-slate-900 focus:outline-none focus:border-indigo-500">
+                class="w-full px-3 py-2.5 rounded-xl border border-sky-200 bg-sky-50/40 text-sm font-bold text-slate-900 focus:outline-none focus:border-[#0095f6]">
                 <option value="">-- Belum Diisi Operator (${m.activeGroup}) --</option>
                 ${activeGroupOps.length === 0 ? `
                   <option value="" disabled>Belum ada operator terdaftar di ${m.activeGroup}</option>
@@ -1359,7 +1351,7 @@
               <div class="grid grid-cols-3 gap-1.5">
                 ${["Running", "Setup", "OFF"].map(st => `
                   <button type="button" onclick="setCellStatus('${st}')"
-                    class="py-2 rounded-xl text-xs font-bold border transition ${m.status === st ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'}">
+                    class="py-2 rounded-xl text-xs font-bold transition ${m.status === st ? 'bg-neutral-900 text-white' : 'ig-btn-secondary'}">
                     ${st}
                   </button>
                 `).join("")}
@@ -1367,17 +1359,17 @@
             </div>
 
             <div class="pt-1 space-y-2">
-              <button type="submit" class="w-full py-3 rounded-2xl bg-indigo-600 active:bg-indigo-700 text-white font-bold text-sm shadow-sm">
+              <button type="submit" class="w-full py-3 rounded-xl ig-btn-primary font-bold text-sm">
                 Simpan Sel Jadwal
               </button>
               <div class="grid grid-cols-2 gap-2">
                 <button type="button"
                   onclick="const d=state.cellModal; closeCellModal(); openOutputModal(d.division, d.shift, d.unitId);"
-                  class="py-2.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">
+                  class="py-2.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-bold">
                   Input Hasil Produksi
                 </button>
                 <button type="button" onclick="clearCellSchedule()"
-                  class="py-2.5 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold">
+                  class="py-2.5 rounded-xl bg-rose-50 text-rose-600 text-xs font-bold">
                   Kosongkan Sel
                 </button>
               </div>
@@ -1392,23 +1384,23 @@
       const m = state.setupModal;
       if (!m) return "";
       return `
-        <div class="fixed inset-0 bg-slate-900/50 z-50 flex items-start justify-center p-3 pt-10 overflow-y-auto">
-          <form onsubmit="saveMachineSetup(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3.5 shadow-2xl border border-slate-100">
+        <div class="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-3 pt-10 overflow-y-auto">
+          <form onsubmit="saveMachineSetup(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3.5 shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div>
-                <div class="text-[11px] font-extrabold text-indigo-600 uppercase">MESIN TER-SETUP</div>
-                <h3 class="font-black text-base text-slate-900">${esc(m.unitName)}</h3>
+                <div class="text-[11px] font-bold text-[#0095f6] uppercase">MESIN TER-SETUP</div>
+                <h3 class="font-extrabold text-base text-slate-900">${esc(m.unitName)}</h3>
               </div>
-              <button type="button" onclick="closeSetupModal()" class="w-9 h-9 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+              <button type="button" onclick="closeSetupModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold flex items-center justify-center">✕</button>
             </div>
             <div>
               <label for="setupModalInput" class="block text-xs font-bold text-slate-700 mb-1">Item Terpasang di Mesin Saat Ini</label>
               <input id="setupModalInput" type="text" value="${esc(m.setupItem)}"
                 oninput="state.setupModal.setupItem = this.value" onchange="state.setupModal.setupItem = this.value"
                 placeholder="Contoh: BODY TRUCK OLENG"
-                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm font-bold uppercase focus:outline-none focus:border-indigo-500" />
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] focus:bg-white text-slate-900 text-sm font-bold uppercase focus:outline-none focus:border-[#0095f6]" />
             </div>
-            <button type="submit" class="w-full py-3 rounded-2xl bg-indigo-600 text-white font-bold text-sm">
+            <button type="submit" class="w-full py-3 rounded-xl ig-btn-primary font-bold text-sm">
               Simpan Status Ter-Setup
             </button>
           </form>
@@ -1421,34 +1413,34 @@
       const m = state.editOpModal;
       if (!m) return "";
       return `
-        <div class="fixed inset-0 bg-slate-900/50 z-50 flex items-start justify-center p-3 pt-8 overflow-y-auto">
-          <form onsubmit="saveEditOperator(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl border border-slate-100">
+        <div class="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-3 pt-8 overflow-y-auto">
+          <form onsubmit="saveEditOperator(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div>
-                <div class="text-[11px] font-extrabold text-indigo-600 uppercase">EDIT DATA KARYAWAN</div>
-                <h3 class="font-black text-base text-slate-900">${esc(m.id)}</h3>
+                <div class="text-[11px] font-bold text-[#0095f6] uppercase">EDIT PROFIL KARYAWAN</div>
+                <h3 class="font-extrabold text-base text-slate-900">${esc(m.id)}</h3>
               </div>
-              <button type="button" onclick="closeEditOpModal()" class="w-9 h-9 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+              <button type="button" onclick="closeEditOpModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold flex items-center justify-center">✕</button>
             </div>
 
             <div>
               <label for="editOpNameInput" class="block text-xs font-bold text-slate-700 mb-1">Nama Lengkap</label>
               <input id="editOpNameInput" type="text" required value="${esc(m.name)}"
-                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-900 focus:outline-none focus:border-indigo-500" />
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] focus:bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:border-[#0095f6]" />
             </div>
 
             <div>
-              <label for="editOpNickInput" class="block text-xs font-bold text-indigo-700 mb-1">Panggilan / Inisial (Opsional)</label>
+              <label for="editOpNickInput" class="block text-xs font-bold text-[#0095f6] mb-1">Nama Panggilan / Inisial (Opsional)</label>
               <input id="editOpNickInput" type="text" value="${esc(m.nickname)}"
                 placeholder="Contoh: Dian A atau Vita D"
-                class="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50/40 text-sm font-semibold text-slate-900 focus:outline-none focus:border-indigo-500" />
-              <p class="text-[11px] text-slate-500 mt-1">Digunakan operator untuk login singkat di aplikasi.</p>
+                class="w-full px-3.5 py-2.5 rounded-xl border border-sky-200 bg-sky-50/40 text-sm font-semibold text-slate-900 focus:outline-none focus:border-[#0095f6]" />
+              <p class="text-[11px] text-slate-500 mt-1">Bisa dipakai operator untuk masuk ke aplikasi dengan cepat.</p>
             </div>
 
             <div class="grid grid-cols-2 gap-2">
               <div>
                 <label for="editOpGroupInput" class="block text-xs font-bold text-slate-700 mb-1">Grup Kerja</label>
-                <select id="editOpGroupInput" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold bg-slate-50">
+                <select id="editOpGroupInput" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold bg-[#fafafa]">
                   <option value="GRUP A" ${m.group === "GRUP A" ? "selected" : ""}>GRUP A (ADITYA)</option>
                   <option value="GRUP B" ${m.group === "GRUP B" ? "selected" : ""}>GRUP B (KHOIRUL)</option>
                   <option value="GRUP C" ${m.group === "GRUP C" ? "selected" : ""}>GRUP C (MUKTI)</option>
@@ -1456,7 +1448,7 @@
               </div>
               <div>
                 <label for="editOpRoleInput" class="block text-xs font-bold text-slate-700 mb-1">Jabatan</label>
-                <select id="editOpRoleInput" ${m.id === "ADM-001" ? "disabled" : ""} class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold bg-slate-50">
+                <select id="editOpRoleInput" ${m.id === "ADM-001" ? "disabled" : ""} class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold bg-[#fafafa]">
                   <option value="Operator" ${m.role === "Operator" ? "selected" : ""}>Operator</option>
                   <option value="QC" ${m.role === "QC" ? "selected" : ""}>QC</option>
                   <option value="Koordinator" ${m.role === "Koordinator" ? "selected" : ""}>Koordinator</option>
@@ -1465,7 +1457,7 @@
               </div>
             </div>
 
-            <button type="submit" class="w-full py-3 rounded-2xl bg-indigo-600 active:bg-indigo-700 text-white font-bold text-sm shadow-sm">
+            <button type="submit" class="w-full py-3 rounded-xl ig-btn-primary font-bold text-sm">
               Simpan Perubahan
             </button>
           </form>
@@ -1473,12 +1465,10 @@
       `;
     }
 
-    // --- TAMPILAN KHUSUS OPERATOR SAAT LOGIN ---
+    // --- TAMPILAN KHUSUS OPERATOR SAAT LOGIN (FEED CARD ALA IG) ---
     function renderOperatorDashboard() {
       const rot = getRotationInfo(state.date);
       const myGroup = state.user.group || "GRUP A";
-      const myShiftThisWeek = rot.getShiftForGroup(myGroup);
-      const myCoord = rot.getCoordForShift(myShiftThisWeek);
       const userNameNorm = (state.user.name || "").trim().toLowerCase();
       const userNickNorm = (state.user.nickname || "").trim().toLowerCase();
       const userIdNorm = (state.user.id || "").trim().toLowerCase();
@@ -1496,29 +1486,18 @@
 
       return `
         <div class="space-y-3">
-          <div class="bg-white p-4 rounded-2xl border border-slate-200/85 shadow-sm space-y-2.5">
-            <div class="flex items-center justify-between">
-              <span class="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100">
-                ${myGroup} • Koord: ${esc(myCoord)}
-              </span>
-              <span class="text-xs font-bold text-slate-500">${rot.dayName}</span>
+          <div class="bg-white p-3 rounded-2xl border border-[#dbdbdb]/80 flex items-center justify-between gap-2">
+            <div>
+              <div class="text-[11px] font-semibold text-slate-500">Pilih Tanggal Tugas</div>
+              <div class="text-xs font-extrabold text-slate-900">${rot.dayName} • ${rot.periodLabel}</div>
             </div>
-            <div class="flex items-center justify-between gap-2 pt-1">
-              <div>
-                <div class="text-xs text-slate-500">Jadwal Shift Minggu Ini</div>
-                <div class="text-base font-black text-slate-900">Shift ${myShiftThisWeek}</div>
-              </div>
-              <input type="date" value="${state.date}" onchange="setFilter('date', this.value)"
-                class="px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-slate-800 bg-slate-50" />
-            </div>
-            <div class="text-[11px] text-slate-400 border-t border-slate-100 pt-2">
-              Periode Rotasi: ${rot.periodLabel} (Ganti tiap Senin)
-            </div>
+            <input type="date" value="${state.date}" onchange="setFilter('date', this.value)"
+              class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 bg-[#fafafa]" />
           </div>
 
           <div class="flex items-center justify-between px-1">
-            <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-600">Jadwal Tugas Anda (${myTasks.length})</h2>
-            <span class="text-[11px] font-semibold text-indigo-600">ID: ${esc(state.user.id)}</span>
+            <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-700">Tugas Anda Hari Ini (${myTasks.length})</h2>
+            <span class="text-[11px] font-semibold text-[#0095f6]">ID: ${esc(state.user.id)}</span>
           </div>
 
           ${rot.isSunday ? `
@@ -1527,37 +1506,46 @@
               <p class="text-xs text-amber-700">Rotasi shift baru dimulai setiap hari Senin.</p>
             </div>
           ` : myTasks.length === 0 ? `
-            <div class="bg-white p-5 rounded-2xl border border-slate-200/80 text-center space-y-1 shadow-sm">
+            <div class="bg-white p-6 rounded-2xl border border-[#dbdbdb]/80 text-center space-y-1.5">
+              <div class="w-12 h-12 rounded-full bg-[#fafafa] border border-slate-200 flex items-center justify-center mx-auto text-slate-400 font-bold">
+                ✓
+              </div>
               <div class="text-sm font-bold text-slate-800">Belum Ada Jadwal Tugas Pribadi</div>
-              <p class="text-xs text-slate-500">Admin / QC belum merilis penempatan mesin untuk <b>${esc(state.user.name)} (${esc(state.user.id)})</b> pada tanggal <b>${state.date}</b>.</p>
+              <p class="text-xs text-slate-500">Admin / QC belum merilis penempatan mesin untuk <b>${esc(state.user.name)}</b> pada tanggal <b>${state.date}</b>.</p>
             </div>
           ` : myTasks.map(t => `
-            <div class="bg-white p-4 rounded-2xl border border-indigo-200/80 shadow-sm space-y-3">
-              <div class="flex items-start justify-between gap-2">
-                <div>
-                  <div class="flex items-center gap-1.5">
-                    <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-md bg-indigo-600 text-white">${esc(t.division)}</span>
-                    <span class="text-[11px] font-bold text-slate-500">Shift ${t.shift}</span>
+            <div class="bg-white rounded-2xl border border-[#dbdbdb]/90 overflow-hidden">
+              <div class="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                  <div class="w-8 h-8 rounded-full ig-story-ring p-[2px]">
+                    <div class="w-full h-full rounded-full bg-white flex items-center justify-center text-[10px] font-black text-slate-900">
+                      ${esc(t.unitId.split("-").pop())}
+                    </div>
                   </div>
-                  <h3 class="font-black text-base text-slate-900 mt-1.5">${esc(t.unitName)} <span class="text-xs font-semibold text-slate-400">(${esc(t.unitId)})</span></h3>
+                  <div>
+                    <div class="text-xs font-extrabold text-slate-900 leading-tight">${esc(t.unitName)}</div>
+                    <div class="text-[10px] font-medium text-slate-500">${esc(t.division)} • Shift ${t.shift}</div>
+                  </div>
                 </div>
-                <span class="text-[11px] font-bold px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <span class="text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">
                   ${esc(t.status || "Running")}
                 </span>
               </div>
 
-              <div class="bg-slate-50 p-3 rounded-xl border border-slate-200/70 space-y-1">
-                <div class="text-[11px] font-semibold text-slate-400 uppercase">Item & Instruksi Kerja</div>
-                <div class="text-sm font-black text-slate-900 uppercase">${esc(t.item || "Belum diisi item")}</div>
-                ${t.instruction ? `<div class="text-xs font-extrabold text-rose-600">${esc(t.instruction)}</div>` : ""}
-                ${t.setupNote ? `<div class="text-xs font-bold text-purple-700">SETUP: ${esc(t.setupNote)}</div>` : ""}
-              </div>
+              <div class="p-3.5 space-y-2.5">
+                <div class="bg-[#fafafa] p-3 rounded-xl border border-slate-200/70 space-y-1">
+                  <div class="text-[10px] font-bold text-slate-400 uppercase">Item & Instruksi Kerja</div>
+                  <div class="text-sm font-black text-slate-900 uppercase">${esc(t.item || "Belum diisi item")}</div>
+                  ${t.instruction ? `<div class="text-xs font-bold text-rose-500">${esc(t.instruction)}</div>` : ""}
+                  ${t.setupNote ? `<div class="text-xs font-semibold text-purple-600">SETUP: ${esc(t.setupNote)}</div>` : ""}
+                </div>
 
-              <button type="button"
-                onclick="openOutputModal('${esc(t.division)}','${t.shift}','${t.unitId}')"
-                class="w-full py-3 rounded-xl bg-indigo-600 active:bg-indigo-700 text-white font-bold text-sm shadow-sm transition">
-                Input Hasil (${esc(state.user.id)})
-              </button>
+                <button type="button"
+                  onclick="openOutputModal('${esc(t.division)}','${t.shift}','${t.unitId}')"
+                  class="w-full py-2.5 rounded-xl ig-btn-primary font-bold text-sm transition">
+                  Input Hasil Produksi
+                </button>
+              </div>
             </div>
           `).join("")}
 
@@ -1601,38 +1589,29 @@
         : enrichedUnits;
 
       return `
-        <div class="pt-2 space-y-2.5">
+        <div class="pt-1 space-y-2.5">
           <div class="flex items-center justify-between px-1">
             <div>
-              <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-700">Jadwal Global</h2>
-              <p class="text-[11px] text-slate-400">Lihat penempatan seluruh mesin (Mode Lihat)</p>
+              <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-700">Jadwal Global (${esc(state.division)})</h2>
+              <p class="text-[11px] text-slate-400">Ganti divisi lewat ikon lingkaran di atas</p>
             </div>
-            <div class="flex bg-slate-200/80 p-0.5 rounded-xl text-[11px] font-bold">
+            <div class="flex bg-[#efefef] p-0.5 rounded-full text-[11px] font-bold">
               <button type="button" onclick="setFilter('opGlobalFilter','SCHEDULED')"
-                class="px-2.5 py-1 rounded-lg transition ${state.opGlobalFilter === 'SCHEDULED' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600'}">
+                class="px-3 py-1 rounded-full transition ${state.opGlobalFilter === 'SCHEDULED' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'}">
                 Aktif (${enrichedUnits.filter(i => i.hasActivity).length})
               </button>
               <button type="button" onclick="setFilter('opGlobalFilter','ALL')"
-                class="px-2.5 py-1 rounded-lg transition ${state.opGlobalFilter === 'ALL' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600'}">
+                class="px-3 py-1 rounded-full transition ${state.opGlobalFilter === 'ALL' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'}">
                 Semua (${enrichedUnits.length})
               </button>
             </div>
           </div>
 
-          <div class="bg-white p-3 rounded-2xl border border-slate-200/85 shadow-sm space-y-2.5">
-            <div class="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
-              ${["Sablon", "Cat Semprot", "ROTARI"].map(d => `
-                <button type="button" onclick="setFilter('division','${d}')"
-                  class="py-1.5 rounded-lg text-xs font-bold transition ${state.division === d ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600'}">
-                  ${d}
-                </button>
-              `).join("")}
-            </div>
-
+          <div class="bg-white p-3 rounded-2xl border border-[#dbdbdb]/80 space-y-2.5">
             <div class="grid grid-cols-3 gap-1.5">
               ${["PAGI", "SIANG", "MALAM"].map(s => `
                 <button type="button" onclick="setFilter('shift','${s}')"
-                  class="py-1.5 px-1 rounded-xl text-[11px] font-bold border transition ${state.shift === s ? 'bg-indigo-50 text-indigo-700 border-indigo-300' : 'bg-white text-slate-600 border-slate-200'}">
+                  class="py-1.5 px-1 rounded-xl text-[11px] font-bold transition ${state.shift === s ? 'ig-btn-primary' : 'ig-btn-secondary'}">
                   ${s} (${rot.getGroupForShift(s).replace("GRUP ", "")})
                 </button>
               `).join("")}
@@ -1646,30 +1625,30 @@
             ${displayedUnits.length === 0 ? `
               <div class="py-6 text-center space-y-1">
                 <div class="text-xs font-bold text-slate-600">Belum ada mesin terjadwal aktif</div>
-                <p class="text-[11px] text-slate-400">Tekan tombol <b>Semua (${enrichedUnits.length})</b> di kanan atas untuk melihat daftar lengkap unit.</p>
+                <p class="text-[11px] text-slate-400">Ketuk <b>Semua (${enrichedUnits.length})</b> di kanan atas untuk melihat semua unit.</p>
               </div>
             ` : `
               <div class="divide-y divide-slate-100">
                 ${displayedUnits.map(row => {
                   const badgeCls = row.sc.status === "Running"
-                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    ? "bg-emerald-50 text-emerald-700"
                     : row.sc.status === "Setup"
-                    ? "bg-amber-50 text-amber-700 border-amber-200"
-                    : "bg-slate-100 text-slate-500 border-slate-200";
+                    ? "bg-amber-50 text-amber-700"
+                    : "bg-[#efefef] text-slate-500";
                   return `
-                    <div class="py-2.5 px-2 rounded-xl flex items-center justify-between gap-2 ${row.isMine ? 'bg-indigo-50/70' : ''}">
+                    <div class="py-2.5 px-2 rounded-xl flex items-center justify-between gap-2 ${row.isMine ? 'bg-sky-50/70' : ''}">
                       <div class="min-w-0 flex-1">
                         <div class="flex items-center gap-1.5">
-                          <span class="text-[10px] font-extrabold text-indigo-600 uppercase shrink-0">${esc(row.shortCode)}</span>
+                          <span class="text-[10px] font-extrabold text-[#0095f6] uppercase shrink-0">${esc(row.shortCode)}</span>
                           <span class="text-xs font-bold text-slate-900 truncate">${esc(row.sc.item || row.name)}</span>
-                          ${row.isMine ? `<span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-600 text-white shrink-0">Anda</span>` : ""}
+                          ${row.isMine ? `<span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-[#0095f6] text-white shrink-0">Anda</span>` : ""}
                         </div>
                         <div class="text-[11px] text-slate-600 truncate mt-0.5">
                           <span class="font-semibold ${(row.sc.operatorId || row.sc.operatorNameRaw) ? 'text-slate-800' : 'text-slate-400'}">${esc(row.opName)}</span>
-                          ${row.sc.instruction ? ` • <span class="text-rose-600 font-bold">${esc(row.sc.instruction)}</span>` : ""}
+                          ${row.sc.instruction ? ` • <span class="text-rose-500 font-bold">${esc(row.sc.instruction)}</span>` : ""}
                         </div>
                       </div>
-                      <span class="text-[10px] font-bold px-2 py-0.5 rounded-lg border shrink-0 ${badgeCls}">
+                      <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full shrink-0 ${badgeCls}">
                         ${esc(row.sc.status || "OFF")}
                       </span>
                     </div>
@@ -1682,59 +1661,51 @@
       `;
     }
 
-    // --- HALAMAN LOGIN ---
+    // --- HALAMAN LOGIN (FRIENDLY IG LOGIN CARD) ---
     function renderLogin() {
       const rot = getRotationInfo(getLocalTodayStr());
       return `
-        <div class="min-h-screen flex flex-col justify-center px-4 py-8 bg-slate-50">
-          <form onsubmit="submitLogin(event)" class="max-w-md w-full mx-auto bg-white border border-slate-200/90 rounded-3xl p-6 shadow-sm">
-            <div class="flex items-center justify-between gap-2 mb-5 pb-4 border-b border-slate-100">
-              <div class="flex items-center gap-3">
-                <div class="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black text-xl shadow-sm">
+        <div class="min-h-screen flex flex-col justify-center px-4 py-8 bg-[#fafafa]">
+          <form onsubmit="submitLogin(event)" class="max-w-sm w-full mx-auto bg-white border border-[#dbdbdb] rounded-3xl p-6 space-y-5">
+            <div class="text-center space-y-2 pt-1">
+              <div class="w-16 h-16 rounded-full ig-story-ring p-[3px] mx-auto">
+                <div class="w-full h-full rounded-full bg-white flex items-center justify-center font-black text-2xl text-slate-900">
                   P
                 </div>
-                <div>
-                  <h1 class="text-xl font-black tracking-tight text-slate-900">PRINTING</h1>
-                  <p class="text-[11px] font-medium text-slate-500">Sablon • Cat Semprot • Rotari</p>
-                </div>
               </div>
-              <div class="text-right">
-                <div id="liveClockLogin" class="text-[11px] font-bold text-indigo-600">${formatLiveDateTime()}</div>
+              <div>
+                <h1 class="text-xl font-black tracking-tight text-slate-900">PRINTING</h1>
+                <p class="text-xs text-slate-500">Sablon • Cat Semprot • Rotari</p>
+              </div>
+              <div id="liveClockLogin" class="inline-block text-[11px] font-semibold text-[#0095f6] bg-sky-50 px-3 py-1 rounded-full">
+                ${formatLiveDateTime()}
               </div>
             </div>
 
             <div class="space-y-2">
-              <label for="loginSearchInput" class="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                KETIK NAMA / PANGGILAN / ID
-              </label>
               <input id="loginSearchInput" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
                 value="${esc(state.loginSearch)}" oninput="handleLoginInput(this.value)"
-                class="w-full px-4 py-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 transition" />
-              <div id="loginErrorBox" class="${state.loginError ? '' : 'hidden'} text-xs font-semibold text-rose-600 px-1 pt-1">
+                placeholder="Nama lengkap, panggilan, atau ID..."
+                class="w-full px-3.5 py-3 rounded-xl bg-[#fafafa] border border-[#dbdbdb] text-slate-900 text-sm focus:outline-none focus:bg-white focus:border-slate-400 transition" />
+              <div id="loginErrorBox" class="${state.loginError ? '' : 'hidden'} text-xs font-semibold text-rose-500 px-1">
                 ${esc(state.loginError)}
               </div>
+              <button type="submit"
+                class="w-full py-3 rounded-xl ig-btn-primary active:scale-[0.99] font-bold text-sm transition">
+                Masuk
+              </button>
             </div>
 
-            <button type="submit"
-              class="w-full mt-5 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-bold text-base shadow-sm transition">
-              Masuk Aplikasi
-            </button>
-
-            <div class="mt-5 pt-4 border-t border-slate-100 grid grid-cols-3 gap-1.5 text-center">
-              <div class="bg-slate-50 p-2 rounded-xl border border-slate-100">
-                <div class="text-[10px] font-bold text-slate-400">PAGI</div>
-                <div class="text-xs font-extrabold text-slate-800">${rot.mapping.PAGI}</div>
-                <div class="text-[10px] font-semibold text-indigo-600">${esc(rot.getCoordForShift("PAGI"))}</div>
-              </div>
-              <div class="bg-slate-50 p-2 rounded-xl border border-slate-100">
-                <div class="text-[10px] font-bold text-slate-400">SIANG</div>
-                <div class="text-xs font-extrabold text-slate-800">${rot.mapping.SIANG}</div>
-                <div class="text-[10px] font-semibold text-indigo-600">${esc(rot.getCoordForShift("SIANG"))}</div>
-              </div>
-              <div class="bg-slate-50 p-2 rounded-xl border border-slate-100">
-                <div class="text-[10px] font-bold text-slate-400">MALAM</div>
-                <div class="text-xs font-extrabold text-slate-800">${rot.mapping.MALAM}</div>
-                <div class="text-[10px] font-semibold text-indigo-600">${esc(rot.getCoordForShift("MALAM"))}</div>
+            <div class="pt-3 border-t border-slate-100">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 text-center mb-2">Rotasi Shift Minggu Ini</div>
+              <div class="grid grid-cols-3 gap-2 text-center">
+                ${["PAGI", "SIANG", "MALAM"].map(sh => `
+                  <div class="bg-[#fafafa] p-2 rounded-2xl border border-slate-200/70">
+                    <div class="text-[10px] font-bold text-slate-400">${sh}</div>
+                    <div class="text-xs font-extrabold text-slate-800 mt-0.5">${rot.mapping[sh]}</div>
+                    <div class="text-[10px] font-semibold text-[#0095f6]">${esc(rot.getCoordForShift(sh))}</div>
+                  </div>
+                `).join("")}
               </div>
             </div>
           </form>
@@ -1767,25 +1738,25 @@
 
       return `
         <div class="space-y-3">
-          <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-2.5 shadow-sm">
+          <div class="bg-white p-3.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2.5">
             <div class="flex items-center justify-between gap-2">
               <div>
-                <span class="text-xs font-bold text-slate-500 uppercase">Tanggal Rekap</span>
-                <div class="text-[11px] font-bold text-indigo-600">${rot.dayName} • ${rot.periodLabel}</div>
+                <span class="text-[11px] font-bold text-slate-400 uppercase">Tanggal Rekap</span>
+                <div class="text-xs font-bold text-[#0095f6]">${rot.dayName} • ${rot.periodLabel}</div>
               </div>
               <input type="date" value="${state.date}" onchange="setFilter('date', this.value)"
-                class="px-3 py-1.5 rounded-xl border border-slate-200 text-sm font-bold text-slate-800 bg-slate-50" />
+                class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 bg-[#fafafa]" />
             </div>
 
             ${!isOperator ? `
               <div class="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
-                <select onchange="setFilter('rekapDivision', this.value)" class="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800">
+                <select onchange="setFilter('rekapDivision', this.value)" class="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-[#fafafa] text-slate-800">
                   <option value="ALL" ${state.rekapDivision === "ALL" ? "selected" : ""}>Semua Divisi</option>
                   <option value="Sablon" ${state.rekapDivision === "Sablon" ? "selected" : ""}>Sablon</option>
                   <option value="Cat Semprot" ${state.rekapDivision === "Cat Semprot" ? "selected" : ""}>Cat Semprot</option>
                   <option value="ROTARI" ${state.rekapDivision === "ROTARI" ? "selected" : ""}>ROTARI</option>
                 </select>
-                <select onchange="setFilter('rekapShift', this.value)" class="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800">
+                <select onchange="setFilter('rekapShift', this.value)" class="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-[#fafafa] text-slate-800">
                   <option value="ALL" ${state.rekapShift === "ALL" ? "selected" : ""}>Semua Shift</option>
                   <option value="PAGI" ${state.rekapShift === "PAGI" ? "selected" : ""}>Shift PAGI</option>
                   <option value="SIANG" ${state.rekapShift === "SIANG" ? "selected" : ""}>Shift SIANG</option>
@@ -1793,31 +1764,31 @@
                 </select>
               </div>
               <button type="button" onclick="exportRekapCsv()"
-                class="w-full py-2 rounded-xl bg-slate-900 active:bg-slate-800 text-white text-xs font-bold">
+                class="w-full py-2.5 rounded-xl ig-btn-secondary text-xs font-bold">
                 Unduh Laporan CSV (Excel / Sheet)
               </button>
             ` : ""}
           </div>
 
           <div class="grid grid-cols-3 gap-2">
-            <div class="bg-emerald-50 border border-emerald-200/90 p-3 rounded-2xl text-center">
-              <div class="text-[10px] font-extrabold uppercase text-emerald-700">Total OK</div>
-              <div class="text-lg font-black text-emerald-900 mt-0.5">${totalOk.toLocaleString("id-ID")}</div>
+            <div class="bg-white border border-[#dbdbdb]/80 p-3 rounded-2xl text-center">
+              <div class="text-lg font-black text-emerald-600">${totalOk.toLocaleString("id-ID")}</div>
+              <div class="text-[11px] font-semibold text-slate-500">Total OK</div>
             </div>
-            <div class="bg-rose-50 border border-rose-200/90 p-3 rounded-2xl text-center">
-              <div class="text-[10px] font-extrabold uppercase text-rose-700">Total NG</div>
-              <div class="text-lg font-black text-rose-900 mt-0.5">${totalNg.toLocaleString("id-ID")}</div>
+            <div class="bg-white border border-[#dbdbdb]/80 p-3 rounded-2xl text-center">
+              <div class="text-lg font-black text-rose-500">${totalNg.toLocaleString("id-ID")}</div>
+              <div class="text-[11px] font-semibold text-slate-500">Total NG</div>
             </div>
-            <div class="bg-indigo-50 border border-indigo-200/90 p-3 rounded-2xl text-center">
-              <div class="text-[10px] font-extrabold uppercase text-indigo-700">Kualitas OK</div>
-              <div class="text-lg font-black text-indigo-900 mt-0.5">${okRate}%</div>
+            <div class="bg-white border border-[#dbdbdb]/80 p-3 rounded-2xl text-center">
+              <div class="text-lg font-black text-[#0095f6]">${okRate}%</div>
+              <div class="text-[11px] font-semibold text-slate-500">Kualitas OK</div>
             </div>
           </div>
 
-          <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-            <div class="bg-slate-50 px-3.5 py-2 border-b border-slate-200/80 flex items-center justify-between">
+          <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
+            <div class="bg-[#fafafa] px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between">
               <span class="text-xs font-extrabold uppercase text-slate-700">Riwayat Input Produksi</span>
-              <span class="text-[11px] font-bold text-indigo-600">${filtered.length} Laporan</span>
+              <span class="text-[11px] font-bold text-[#0095f6]">${filtered.length} Laporan</span>
             </div>
 
             ${filtered.length === 0 ? `
@@ -1831,24 +1802,28 @@
                   const targetObj = state.targets.find(t => t.division === l.division && (t.item || "").trim().toLowerCase() === (l.item || "").trim().toLowerCase());
                   const targetPct = targetObj && targetObj.qty > 0 ? Math.round(((l.ok || 0) / targetObj.qty) * 100) : null;
                   return `
-                    <div class="p-3 space-y-1.5">
+                    <div class="p-3.5 space-y-1.5">
                       <div class="flex items-start justify-between gap-2">
-                        <div class="min-w-0">
-                          <div class="flex items-center gap-1.5 flex-wrap">
-                            <span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">${esc(l.division)}</span>
-                            <span class="text-[10px] font-bold text-slate-500">Shift ${esc(l.shift)} • ${esc(l.unitName)}</span>
+                        <div class="flex items-center gap-2.5 min-w-0">
+                          <div class="w-8 h-8 rounded-full bg-sky-50 text-[#0095f6] flex items-center justify-center text-[10px] font-extrabold shrink-0">
+                            ${getInitials(l.operatorName)}
                           </div>
-                          <div class="text-xs font-black text-slate-900 uppercase mt-1 truncate">${esc(l.item)}</div>
-                          <div class="text-[11px] font-semibold text-slate-600">${esc(l.operatorName)} <span class="text-slate-400">(${esc(l.operatorId)})</span></div>
+                          <div class="min-w-0">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                              <span class="text-xs font-bold text-slate-900 truncate">${esc(l.operatorName)}</span>
+                              <span class="text-[10px] font-semibold text-slate-400">• ${esc(l.division)} (${esc(l.shift)})</span>
+                            </div>
+                            <div class="text-xs font-extrabold text-slate-800 uppercase truncate">${esc(l.unitName)} — ${esc(l.item)}</div>
+                          </div>
                         </div>
                         <div class="text-right shrink-0">
-                          <div class="text-xs font-black text-emerald-700">OK: ${(l.ok || 0).toLocaleString("id-ID")}</div>
-                          <div class="text-[11px] font-bold text-rose-600">NG: ${(l.ng || 0).toLocaleString("id-ID")}</div>
-                          ${targetPct !== null ? `<div class="text-[10px] font-extrabold text-indigo-600 mt-0.5">Target: ${targetPct}%</div>` : ""}
+                          <div class="text-xs font-black text-emerald-600">OK: ${(l.ok || 0).toLocaleString("id-ID")}</div>
+                          <div class="text-[11px] font-bold text-rose-500">NG: ${(l.ng || 0).toLocaleString("id-ID")}</div>
+                          ${targetPct !== null ? `<div class="text-[10px] font-bold text-[#0095f6]">Target ${targetPct}%</div>` : ""}
                         </div>
                       </div>
                       ${l.note ? `
-                        <div class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg">
+                        <div class="text-[11px] text-amber-800 bg-amber-50 px-2.5 py-1 rounded-xl">
                           Catatan: ${esc(l.note)}
                         </div>
                       ` : ""}
@@ -1886,33 +1861,40 @@
       const renderCompactPersonRow = (o) => {
         const isCoreAdmin = o.id === "ADM-001";
         const roleBadge = o.role !== "Operator"
-          ? `<span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">${esc(o.role === "Koordinator" ? "Koord" : o.role)}</span>`
+          ? `<span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-[#0095f6] shrink-0">${esc(o.role === "Koordinator" ? "Koord" : o.role)}</span>`
           : "";
         const nickBadge = o.nickname
-          ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 shrink-0">${esc(o.nickname)}</span>`
+          ? `<span class="text-[9px] font-semibold px-2 py-0.5 rounded-full bg-[#efefef] text-slate-700 shrink-0">${esc(o.nickname)}</span>`
           : "";
 
         return `
-          <div class="bg-white py-1.5 px-2.5 flex items-center justify-between gap-1.5 hover:bg-slate-50">
-            <div class="min-w-0 flex items-center gap-1.5">
-              <span class="text-[10px] font-mono font-semibold text-slate-400 shrink-0">${esc(o.id)}</span>
-              <span class="text-xs font-bold text-slate-900 truncate">${esc(o.name)}</span>
-              ${nickBadge}
-              ${roleBadge}
+          <div class="bg-white py-2 px-3 flex items-center justify-between gap-2 hover:bg-[#fafafa]">
+            <div class="min-w-0 flex items-center gap-2">
+              <div class="w-7 h-7 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center text-[10px] font-extrabold shrink-0">
+                ${getInitials(o.name)}
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs font-bold text-slate-900 truncate">${esc(o.name)}</span>
+                  ${nickBadge}
+                  ${roleBadge}
+                </div>
+                <div class="text-[10px] font-mono text-slate-400">${esc(o.id)}</div>
+              </div>
             </div>
             ${isAdmin ? `
               <div class="flex items-center gap-1 shrink-0">
                 <button type="button" onclick="openEditOpModal('${o.id}')"
-                  class="text-[10px] text-indigo-600 font-bold px-1.5 py-0.5 rounded bg-indigo-50/80 hover:bg-indigo-100">
+                  class="text-[11px] ig-btn-secondary font-bold px-2.5 py-1 rounded-lg">
                   Edit
                 </button>
                 ${!isCoreAdmin ? `
                   ${state.confirmDeleteOp === o.id ? `
-                    <button type="button" onclick="confirmDeleteOperatorAction()" class="text-[10px] bg-rose-600 text-white font-bold px-1.5 py-0.5 rounded">Ya</button>
-                    <button type="button" onclick="cancelDeleteOperator()" class="text-[10px] bg-slate-200 text-slate-700 font-bold px-1.5 py-0.5 rounded">Batal</button>
+                    <button type="button" onclick="confirmDeleteOperatorAction()" class="text-[10px] bg-rose-500 text-white font-bold px-2 py-1 rounded-lg">Ya</button>
+                    <button type="button" onclick="cancelDeleteOperator()" class="text-[10px] ig-btn-secondary font-bold px-2 py-1 rounded-lg">Batal</button>
                   ` : `
                     <button type="button" onclick="askDeleteOperator('${o.id}')"
-                      class="text-[10px] text-rose-600 font-bold px-1.5 py-0.5 rounded hover:bg-rose-50" title="Hapus">
+                      class="text-[11px] text-rose-500 font-bold px-2 py-1 rounded-lg hover:bg-rose-50" title="Hapus">
                       ✕
                     </button>
                   `}
@@ -1942,21 +1924,21 @@
       const groupSections = allSections.filter(sec => activeGroupTab === "ALL" || activeGroupTab === sec.key);
 
       return `
-        <div class="space-y-2">
-          <div class="grid grid-cols-2 gap-1 bg-white p-1 rounded-xl border border-slate-200/80 shadow-xs">
+        <div class="space-y-2.5">
+          <div class="grid grid-cols-2 bg-white border-b border-[#dbdbdb]">
             <button type="button" onclick="setFilter('masterSubTab','operators')"
-              class="py-1.5 rounded-lg text-xs font-bold transition ${state.masterSubTab === 'operators' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600'}">
-              Database Grup & Tim (${state.operators.length})
+              class="py-2.5 text-xs font-bold border-b-2 transition ${state.masterSubTab === 'operators' ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-400'}">
+              Database Tim (${state.operators.length})
             </button>
             <button type="button" onclick="setFilter('masterSubTab','targets')"
-              class="py-1.5 rounded-lg text-xs font-bold transition ${state.masterSubTab === 'targets' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600'}">
+              class="py-2.5 text-xs font-bold border-b-2 transition ${state.masterSubTab === 'targets' ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-400'}">
               Daftar Target (${state.targets.length})
             </button>
           </div>
 
           ${state.masterSubTab === "operators" ? `
-            <div class="bg-white p-2.5 rounded-2xl border border-slate-200/80 shadow-xs space-y-2">
-              <div class="grid grid-cols-5 gap-1 bg-slate-100 p-1 rounded-xl">
+            <div class="bg-white p-2.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2">
+              <div class="grid grid-cols-5 gap-1 bg-[#efefef] p-1 rounded-xl">
                 ${[
                   { id: "GRUP A", text: `Grup A (${grupAList.length})` },
                   { id: "GRUP B", text: `Grup B (${grupBList.length})` },
@@ -1965,7 +1947,7 @@
                   { id: "ALL", text: `Semua (${totalMatched})` }
                 ].map(tab => `
                   <button type="button" onclick="setFilter('opGroupFilter','${tab.id}')"
-                    class="py-1.5 px-1 rounded-lg text-[11px] font-extrabold truncate transition ${activeGroupTab === tab.id ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
+                    class="py-1.5 px-1 rounded-lg text-[11px] font-bold truncate transition ${activeGroupTab === tab.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'}">
                     ${tab.text}
                   </button>
                 `).join("")}
@@ -1974,11 +1956,11 @@
               <div class="flex items-center gap-1.5">
                 <input id="opSearchInput" type="text" value="${esc(state.opSearch)}"
                   oninput="handleOpSearch(this.value)"
-                  placeholder="Cari nama, panggilan (cth: Dian A), atau NIK..."
-                  class="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs font-medium text-slate-900 focus:outline-none focus:border-indigo-500" />
+                  placeholder="Cari nama, panggilan, atau NIK..."
+                  class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#efefef] focus:bg-white border border-transparent focus:border-slate-300 text-xs font-medium text-slate-900 focus:outline-none" />
                 ${isAdmin ? `
                   <button type="button" onclick="setFilter('showAddOpForm', ${!state.showAddOpForm})"
-                    class="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition ${state.showAddOpForm ? 'bg-slate-200 text-slate-800' : 'bg-indigo-600 text-white shadow-xs'}">
+                    class="px-3.5 py-2 rounded-xl text-xs font-bold shrink-0 transition ${state.showAddOpForm ? 'ig-btn-secondary' : 'ig-btn-primary'}">
                     ${state.showAddOpForm ? 'Tutup' : '+ Tambah'}
                   </button>
                 ` : ""}
@@ -1988,13 +1970,13 @@
                 <form onsubmit="addOperator(event)" class="pt-2 border-t border-slate-100 space-y-2">
                   <div class="grid grid-cols-3 gap-1.5">
                     <input id="newOpId" required placeholder="NIK / ID"
-                      class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
-                    <select id="newOpGroup" class="px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-slate-50">
+                      class="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-[#fafafa] focus:bg-white focus:outline-none focus:border-[#0095f6]" />
+                    <select id="newOpGroup" class="px-2 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-[#fafafa]">
                       <option value="GRUP A" ${activeGroupTab === 'GRUP A' ? 'selected' : ''}>GRUP A</option>
                       <option value="GRUP B" ${activeGroupTab === 'GRUP B' ? 'selected' : ''}>GRUP B</option>
                       <option value="GRUP C" ${activeGroupTab === 'GRUP C' ? 'selected' : ''}>GRUP C</option>
                     </select>
-                    <select id="newOpRole" class="px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-slate-50">
+                    <select id="newOpRole" class="px-2 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-[#fafafa]">
                       <option value="Operator">Operator</option>
                       <option value="QC">QC</option>
                       <option value="Koordinator">Koord</option>
@@ -2003,11 +1985,11 @@
                   </div>
                   <div class="grid grid-cols-2 gap-1.5">
                     <input id="newOpName" required placeholder="Nama Lengkap"
-                      class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
+                      class="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-[#fafafa] focus:bg-white focus:outline-none focus:border-[#0095f6]" />
                     <input id="newOpNickname" placeholder="Panggilan (cth: Dian A)"
-                      class="px-2.5 py-1.5 rounded-lg border border-indigo-200 text-xs font-semibold bg-indigo-50/40 focus:bg-white focus:outline-none focus:border-indigo-500" />
+                      class="px-2.5 py-1.5 rounded-xl border border-sky-200 text-xs font-semibold bg-sky-50/40 focus:bg-white focus:outline-none focus:border-[#0095f6]" />
                   </div>
-                  <button type="submit" class="w-full py-2 rounded-xl bg-indigo-600 active:bg-indigo-700 text-white text-xs font-bold">
+                  <button type="submit" class="w-full py-2.5 rounded-xl ig-btn-primary text-xs font-bold">
                     Simpan Karyawan
                   </button>
                 </form>
@@ -2017,17 +1999,17 @@
             ${groupSections.map(sec => {
               const isCollapsed = activeGroupTab === "ALL" && !!state.collapsedGroups[sec.key];
               return `
-                <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+                <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
                   <button type="button" onclick="toggleGroupCollapse('${sec.key}')"
-                    class="w-full bg-slate-50 hover:bg-slate-100/80 px-3 py-2 border-b border-slate-200/80 flex items-center justify-between text-left">
+                    class="w-full bg-[#fafafa] px-3.5 py-2 border-b border-slate-100 flex items-center justify-between text-left">
                     <span class="font-extrabold text-[11px] uppercase text-slate-800">${esc(sec.label)}</span>
                     <div class="flex items-center gap-2">
-                      <span class="text-[10px] font-bold text-indigo-600">${esc(sec.sub)} • ${sec.list.length} org</span>
+                      <span class="text-[10px] font-bold text-[#0095f6]">${esc(sec.sub)} • ${sec.list.length} org</span>
                       ${activeGroupTab === "ALL" ? `<span class="text-[10px] font-bold text-slate-400">${isCollapsed ? '▼' : '▲'}</span>` : ""}
                     </div>
                   </button>
                   ${isCollapsed ? "" : sec.list.length === 0 ? `
-                    <div class="py-3 text-center text-[11px] text-slate-400">Belum ada data di kelompok ini</div>
+                    <div class="py-4 text-center text-[11px] text-slate-400">Belum ada data di kelompok ini</div>
                   ` : `
                     <div class="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:gap-px bg-slate-100">
                       ${sec.list.map(o => renderCompactPersonRow(o)).join("")}
@@ -2038,34 +2020,34 @@
             }).join("")}
           ` : `
             ${isAdmin ? `
-              <form onsubmit="addTarget(event)" class="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-2 shadow-xs">
+              <form onsubmit="addTarget(event)" class="bg-white p-3.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2">
                 <h3 class="font-bold text-xs uppercase text-slate-700">Tambah Standar Target</h3>
-                <select id="newTgtDiv" class="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-slate-50">
+                <select id="newTgtDiv" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-[#fafafa]">
                   <option value="Sablon">Sablon</option>
                   <option value="Cat Semprot">Cat Semprot</option>
                   <option value="ROTARI">ROTARI</option>
                 </select>
                 <div class="grid grid-cols-2 gap-1.5">
-                  <input id="newTgtItem" required placeholder="Nama Item" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-slate-50" />
-                  <input id="newTgtQty" type="number" required placeholder="Target / Shift" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-slate-50" />
+                  <input id="newTgtItem" required placeholder="Nama Item" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-[#fafafa]" />
+                  <input id="newTgtQty" type="number" required placeholder="Target / Shift" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-[#fafafa]" />
                 </div>
-                <button type="submit" class="w-full py-2 rounded-xl bg-indigo-600 active:bg-indigo-700 text-white text-xs font-bold">
+                <button type="submit" class="w-full py-2.5 rounded-xl ig-btn-primary text-xs font-bold">
                   Simpan Target
                 </button>
               </form>
             ` : ""}
-            <div class="bg-white rounded-2xl border border-slate-200/80 divide-y divide-slate-100 shadow-xs overflow-hidden">
+            <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 divide-y divide-slate-100 overflow-hidden">
               ${state.targets.length === 0 ? `
-                <div class="p-5 text-center text-xs text-slate-500">
+                <div class="p-6 text-center text-xs text-slate-400">
                   Belum ada daftar target produksi yang ditambahkan.
                 </div>
               ` : state.targets.map(t => `
-                <div class="px-3 py-2 flex items-center justify-between gap-2">
+                <div class="px-3.5 py-2.5 flex items-center justify-between gap-2">
                   <div class="min-w-0">
-                    <span class="text-[10px] font-bold text-indigo-600 uppercase">${esc(t.division)}</span>
+                    <span class="text-[10px] font-bold text-[#0095f6] uppercase">${esc(t.division)}</span>
                     <div class="font-bold text-xs text-slate-900 truncate">${esc(t.item)}</div>
                   </div>
-                  <div class="font-black text-xs text-slate-900 bg-slate-100 px-2.5 py-1 rounded-lg shrink-0">${t.qty.toLocaleString("id-ID")} pcs</div>
+                  <div class="font-extrabold text-xs text-slate-900 bg-[#efefef] px-2.5 py-1 rounded-full shrink-0">${t.qty.toLocaleString("id-ID")} pcs</div>
                 </div>
               `).join("")}
             </div>
@@ -2082,25 +2064,25 @@
       const eligibleOps = getEligibleOperatorsForShift(state.date, m.shift, true);
 
       return `
-        <div class="fixed inset-0 bg-slate-900/50 z-50 flex items-start justify-center p-3 pt-8 overflow-y-auto">
-          <form onsubmit="saveOutputLog(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl border border-slate-100">
+        <div class="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-3 pt-8 overflow-y-auto">
+          <form onsubmit="saveOutputLog(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <div class="text-xs font-bold text-indigo-600">${esc(m.division)} • Shift ${esc(m.shift)}</div>
-                <h3 class="font-black text-base text-slate-900">${esc(m.unitName)}</h3>
+                <div class="text-xs font-bold text-[#0095f6]">${esc(m.division)} • Shift ${esc(m.shift)}</div>
+                <h3 class="font-extrabold text-base text-slate-900">${esc(m.unitName)}</h3>
               </div>
-              <button type="button" onclick="closeOutputModal()" class="w-9 h-9 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+              <button type="button" onclick="closeOutputModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold flex items-center justify-center">✕</button>
             </div>
 
             <div>
               <label class="block text-xs font-bold text-slate-600 mb-1">ID & Nama Operator</label>
               ${isOperator ? `
-                <div class="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 text-sm font-bold text-indigo-950 flex items-center justify-between">
+                <div class="w-full px-3.5 py-2.5 rounded-xl bg-sky-50/70 text-sm font-bold text-slate-900 flex items-center justify-between">
                   <span>${esc(state.user.id)} — ${esc(state.user.name)}</span>
-                  <span class="text-[10px] uppercase px-2 py-0.5 rounded bg-indigo-600 text-white">Terkunci</span>
+                  <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#0095f6] text-white">Terkunci</span>
                 </div>
               ` : `
-                <select onchange="state.inputModal.operatorId = this.value" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-slate-50">
+                <select onchange="state.inputModal.operatorId = this.value" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-[#fafafa]">
                   <option value="">-- Pencatat: ${esc(state.user.name)} (${esc(state.user.id)}) --</option>
                   ${eligibleOps.map(o => `<option value="${o.id}" ${m.operatorId === o.id ? 'selected' : ''}>${esc(o.id)} - ${esc(o.name)} (${o.group})</option>`).join("")}
                 </select>
@@ -2110,32 +2092,189 @@
             <div>
               <label class="block text-xs font-bold text-slate-600 mb-1">Nama Item</label>
               <input type="text" required value="${esc(m.item)}" oninput="state.inputModal.item = this.value"
-                placeholder="Nama produk..." class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm uppercase" />
+                placeholder="Nama produk..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-sm uppercase" />
             </div>
 
             <div class="grid grid-cols-2 gap-2.5">
               <div>
                 <label class="block text-xs font-bold text-emerald-700 mb-1">Hasil OK (pcs)</label>
                 <input type="number" required min="0" oninput="state.inputModal.ok = this.value"
-                  placeholder="0" class="w-full px-3 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50/70 text-emerald-900 text-sm font-bold" />
+                  placeholder="0" class="w-full px-3.5 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 text-emerald-900 text-sm font-bold" />
               </div>
               <div>
-                <label class="block text-xs font-bold text-rose-700 mb-1">Hasil NG (pcs)</label>
+                <label class="block text-xs font-bold text-rose-600 mb-1">Hasil NG (pcs)</label>
                 <input type="number" min="0" oninput="state.inputModal.ng = this.value"
-                  placeholder="0" class="w-full px-3 py-2.5 rounded-xl border border-rose-300 bg-rose-50/70 text-rose-900 text-sm font-bold" />
+                  placeholder="0" class="w-full px-3.5 py-2.5 rounded-xl border border-rose-200 bg-rose-50/60 text-rose-900 text-sm font-bold" />
               </div>
             </div>
 
             <div>
               <label class="block text-xs font-bold text-slate-600 mb-1">Catatan / Jenis Reject (Opsional)</label>
               <input type="text" value="${esc(m.note)}" oninput="state.inputModal.note = this.value"
-                placeholder="Contoh: Tinta bleber 3, misprint 2" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+                placeholder="Contoh: Tinta bleber 3, misprint 2" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-sm" />
             </div>
 
-            <button type="submit" class="w-full py-3 rounded-2xl bg-indigo-600 active:bg-indigo-700 text-white font-bold text-sm shadow-sm">
+            <button type="submit" class="w-full py-3 rounded-xl ig-btn-primary font-bold text-sm">
               Simpan Laporan Hasil
             </button>
           </form>
+        </div>
+      `;
+    }
+
+    // --- IG PROFILE HEADER & STORY HIGHLIGHTS ---
+    function renderInstagramProfileTop() {
+      const rot = getRotationInfo(state.date);
+      const isOperator = state.user && state.user.role === "Operator";
+      const myGroup = state.user.group || "GRUP A";
+      const activeShift = rot.getShiftForGroup(myGroup);
+      const coordName = rot.getCoordForShift(activeShift);
+      const shifts = ["PAGI", "SIANG", "MALAM"];
+
+      const todayLogs = state.logs.filter(l => l.date === state.date);
+      const userIdNorm = (state.user.id || "").trim().toLowerCase();
+
+      let stat1Val = 0, stat1Label = "Terjadwal";
+      let stat2Val = 0, stat2Label = "Butuh Op";
+      let stat3Val = 0, stat3Label = "Total OK";
+
+      if (isOperator) {
+        const mySchedules = Object.values(state.schedules).filter(sc =>
+          sc.date === state.date && sc.operatorId && sc.operatorId.trim().toLowerCase() === userIdNorm
+        );
+        const myLogs = todayLogs.filter(l => l.operatorId && l.operatorId.trim().toLowerCase() === userIdNorm);
+        stat1Val = mySchedules.length;
+        stat1Label = "Tugas";
+        stat2Val = myLogs.reduce((s, l) => s + (l.ok || 0), 0);
+        stat2Label = "Hasil OK";
+        stat3Val = myLogs.reduce((s, l) => s + (l.ng || 0), 0);
+        stat3Label = "Hasil NG";
+      } else {
+        const divSchedules = Object.values(state.schedules).filter(sc =>
+          sc.date === state.date && sc.division === state.division && (sc.item || sc.operatorId || sc.operatorNameRaw)
+        );
+        stat1Val = divSchedules.length;
+        stat1Label = "Terjadwal";
+        stat2Val = divSchedules.filter(sc => sc.item && !sc.operatorId && !sc.operatorNameRaw).length;
+        stat2Label = "Butuh Op";
+        stat3Val = todayLogs.reduce((s, l) => s + (l.ok || 0), 0);
+        stat3Label = "Total OK";
+      }
+
+      const allReleased = shifts.every(sh => {
+        const rel = state.releases[getReleaseKey(state.division, sh, state.date)];
+        return rel && rel.released;
+      });
+
+      const storyDivisions = [
+        {
+          id: "Sablon",
+          label: "Sablon",
+          svg: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>`
+        },
+        {
+          id: "Cat Semprot",
+          label: "Semprot",
+          svg: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14 10l-2 1m0 0l-2-1m2 1v2.5M20 7l-2 1m2-1l-2-1m2 1v2.5M14 4l-2-1-2 1M4 7l2-1M4 7l2 1M4 7v2.5M12 21l-2-1m2 1l2-1m-2 1v-2.5M6 18l-2-1v-2.5M18 18l2-1v-2.5"/></svg>`
+        },
+        {
+          id: "ROTARI",
+          label: "Rotari",
+          svg: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>`
+        }
+      ];
+
+      return `
+        <div class="bg-white border-b border-[#dbdbdb]/80">
+          <div class="max-w-3xl mx-auto px-4 pt-3.5 pb-3 space-y-3">
+            <!-- Baris 1 IG Profile: Avatar Gradient Ring + 3 Kolom Statistik -->
+            <div class="flex items-center gap-4">
+              <div class="w-16 h-16 rounded-full ig-story-ring p-[2.5px] shrink-0">
+                <div class="w-full h-full rounded-full bg-white p-[2px]">
+                  <div class="w-full h-full rounded-full bg-slate-900 text-white flex items-center justify-center font-black text-lg tracking-tight">
+                    ${getInitials(state.user.name)}
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex-1 grid grid-cols-3 text-center">
+                <div>
+                  <div class="text-base font-extrabold text-slate-900 leading-tight">${stat1Val}</div>
+                  <div class="text-[11px] font-medium text-slate-500">${stat1Label}</div>
+                </div>
+                <div>
+                  <div class="text-base font-extrabold ${stat2Val > 0 && !isOperator ? 'text-amber-600' : 'text-slate-900'} leading-tight">${stat2Val}</div>
+                  <div class="text-[11px] font-medium text-slate-500">${stat2Label}</div>
+                </div>
+                <div>
+                  <div class="text-base font-extrabold text-emerald-600 leading-tight">${stat3Val.toLocaleString("id-ID")}</div>
+                  <div class="text-[11px] font-medium text-slate-500">${stat3Label}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Baris 2 IG Profile: Nama, Role Badge & Bio Shift -->
+            <div class="space-y-0.5">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-xs font-extrabold text-slate-900">${esc(state.user.name)}</span>
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#efefef] text-slate-700">${esc(state.user.role)}</span>
+                <span class="text-[10px] font-semibold text-slate-400">• ${esc(state.user.id)}</span>
+              </div>
+              <div class="text-xs text-slate-600">
+                ${myGroup} • Shift <b class="text-slate-800">${activeShift}</b> (Koord: ${esc(coordName)})
+              </div>
+              <div class="text-[11px] font-medium text-[#0095f6]">
+                Periode ${rot.periodLabel}
+              </div>
+            </div>
+
+            <!-- Baris 3 IG Profile: 2 Tombol Aksi Utama Sejajar -->
+            ${!isOperator ? `
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" onclick="releaseAllShiftsToday()"
+                  class="py-2 rounded-xl ig-btn-primary text-xs font-bold transition">
+                  ${allReleased ? "Update & Rilis Jadwal" : "Rilis Jadwal"}
+                </button>
+                <button type="button" onclick="openClearScheduleModal()"
+                  class="py-2 rounded-xl ig-btn-secondary text-xs font-bold transition">
+                  Kosongkan Jadwal
+                </button>
+              </div>
+            ` : `
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" onclick="setFilter('activeTab','jadwal')"
+                  class="py-2 rounded-xl ig-btn-primary text-xs font-bold transition">
+                  Tugas Saya (${stat1Val})
+                </button>
+                <button type="button" onclick="setFilter('activeTab','rekap')"
+                  class="py-2 rounded-xl ig-btn-secondary text-xs font-bold transition">
+                  Riwayat Hasil
+                </button>
+              </div>
+            `}
+
+            <!-- Baris 4 IG Story Highlights: Pemilih Divisi Lingkaran -->
+            ${state.activeTab === "jadwal" ? `
+              <div class="flex items-center justify-around pt-1">
+                ${storyDivisions.map(div => {
+                  const isSelected = state.division === div.id;
+                  return `
+                    <button type="button" onclick="setFilter('division','${div.id}')"
+                      class="flex flex-col items-center gap-1 group focus:outline-none">
+                      <div class="w-14 h-14 rounded-full p-[2px] transition ${isSelected ? 'ig-story-ring' : 'bg-[#dbdbdb]'}">
+                        <div class="w-full h-full rounded-full bg-white p-[2px] flex items-center justify-center">
+                          <div class="w-full h-full rounded-full flex items-center justify-center transition ${isSelected ? 'bg-slate-900 text-white' : 'bg-[#fafafa] text-slate-600'}">
+                            ${div.svg}
+                          </div>
+                        </div>
+                      </div>
+                      <span class="text-[11px] ${isSelected ? 'font-extrabold text-slate-900' : 'font-medium text-slate-500'}">${div.label}</span>
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+            ` : ""}
+          </div>
         </div>
       `;
     }
@@ -2148,59 +2287,59 @@
         return;
       }
       root.innerHTML = `
-        <div class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-xs">
-          <div class="bg-slate-900 text-white px-4 py-1.5">
-            <div class="max-w-3xl mx-auto flex items-center justify-between text-[11px]">
-              <span id="liveClockHeader" class="font-bold tracking-wide text-indigo-300">${formatLiveDateTime()}</span>
-              <span class="font-semibold text-slate-400">Rotasi Mingguan</span>
+        <!-- Top IG Handle Header -->
+        <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#dbdbdb]/80">
+          <div class="max-w-3xl mx-auto px-4 h-12 flex items-center justify-between">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="font-black text-base tracking-tight text-slate-900">printing.grobogan</span>
+              <svg class="w-4 h-4 text-[#0095f6] shrink-0" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm-1.9 14.7L6 12.6l1.5-1.5 2.6 2.6 6.4-6.4 1.5 1.5-7.9 7.9z"/>
+              </svg>
+              <span id="liveClockHeader" class="hidden sm:inline text-[11px] font-medium text-slate-400 ml-1">${formatLiveDateTime()}</span>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <span id="liveClockMobile" class="sm:hidden text-[10px] font-semibold text-slate-400">${formatLiveDateTime().split("•")[1] || ""}</span>
+              <button type="button" onclick="logout()"
+                class="text-xs px-3 py-1.5 rounded-xl ig-btn-secondary font-bold transition">
+                Keluar
+              </button>
             </div>
           </div>
+        </header>
 
-          <header class="max-w-3xl mx-auto px-4 py-2.5 flex items-center justify-between">
-            <div class="flex items-center gap-2.5">
-              <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-black text-base shadow-xs">
-                P
-              </div>
-              <div>
-                <div class="font-black text-base tracking-tight text-slate-900 leading-tight">PRINTING</div>
-                <div class="text-[11px] font-medium text-slate-500 leading-tight">${esc(state.user.name)} (${esc(state.user.id)}) • ${esc(state.user.role)}</div>
-              </div>
-            </div>
-            <button type="button" onclick="logout()"
-              class="text-xs px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold transition">
-              Keluar
-            </button>
-          </header>
-        </div>
+        <!-- Bagian Profil IG & Story Highlights -->
+        ${renderInstagramProfileTop()}
 
         <main class="max-w-3xl mx-auto p-3.5">
           ${state.activeTab === "jadwal" ? renderJadwal() : state.activeTab === "rekap" ? renderRekap() : renderMaster()}
         </main>
 
-        <nav class="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]">
-          <div class="max-w-3xl mx-auto grid grid-cols-3 px-2 py-1.5">
+        <!-- Bottom Navigation Bar Ala Instagram -->
+        <nav class="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#dbdbdb]/90 pb-[env(safe-area-inset-bottom)]">
+          <div class="max-w-3xl mx-auto grid grid-cols-3 px-2 py-1">
             <button type="button" onclick="setFilter('activeTab','jadwal')"
-              class="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition ${state.activeTab === 'jadwal' ? 'text-indigo-600 bg-indigo-50/80 font-extrabold' : 'text-slate-500 hover:text-slate-800 font-semibold'}">
-              <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+              class="flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${state.activeTab === 'jadwal' ? 'text-slate-900 font-extrabold' : 'text-slate-400 font-medium'}">
+              <svg class="w-6 h-6 shrink-0" fill="none" stroke="currentColor" stroke-width="${state.activeTab === 'jadwal' ? '2.4' : '1.8'}" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/>
               </svg>
-              <span class="text-[11px]">${state.user.role === "Operator" ? "Tugas Saya" : "Jadwal"}</span>
+              <span class="text-[10px]">${state.user.role === "Operator" ? "Tugas Saya" : "Jadwal"}</span>
             </button>
 
             <button type="button" onclick="setFilter('activeTab','rekap')"
-              class="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition ${state.activeTab === 'rekap' ? 'text-indigo-600 bg-indigo-50/80 font-extrabold' : 'text-slate-500 hover:text-slate-800 font-semibold'}">
-              <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              class="flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${state.activeTab === 'rekap' ? 'text-slate-900 font-extrabold' : 'text-slate-400 font-medium'}">
+              <svg class="w-6 h-6 shrink-0" fill="none" stroke="currentColor" stroke-width="${state.activeTab === 'rekap' ? '2.4' : '1.8'}" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
               </svg>
-              <span class="text-[11px]">Rekap</span>
+              <span class="text-[10px]">Rekap</span>
             </button>
 
             <button type="button" onclick="setFilter('activeTab','master')"
-              class="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition ${state.activeTab === 'master' ? 'text-indigo-600 bg-indigo-50/80 font-extrabold' : 'text-slate-500 hover:text-slate-800 font-semibold'}">
-              <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
-              </svg>
-              <span class="text-[11px]">Data & Target</span>
+              class="flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${state.activeTab === 'master' ? 'text-slate-900 font-extrabold' : 'text-slate-400 font-medium'}">
+              <div class="w-6 h-6 rounded-full flex items-center justify-center border ${state.activeTab === 'master' ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-slate-100 text-slate-600'} text-[9px] font-black">
+                ${getInitials(state.user.name)}
+              </div>
+              <span class="text-[10px]">Data & Target</span>
             </button>
           </div>
         </nav>
@@ -2217,8 +2356,10 @@
     setInterval(() => {
       const txt = formatLiveDateTime();
       const hEl = document.getElementById("liveClockHeader");
+      const mEl = document.getElementById("liveClockMobile");
       const lEl = document.getElementById("liveClockLogin");
       if (hEl) hEl.textContent = txt;
+      if (mEl) mEl.textContent = (txt.split("•")[1] || "").trim();
       if (lEl) lEl.textContent = txt;
     }, 1000);
 
