@@ -244,7 +244,8 @@
       syncMeta: null,
       masterSubTab: "operators",
       opSearch: "",
-      opGroupFilter: "ALL",
+      opGroupFilter: "GRUP A",
+      collapsedGroups: {},
       showAddOpForm: false,
       cellModal: null,
       setupModal: null,
@@ -312,11 +313,11 @@
           const fromDb = snap.docs.map(d => normalizeOperator(d.data()));
           const existingIds = new Set(fromDb.map(o => o.id));
           const merged = [...fromDb];
-          for (const core of CORE_STAFF) {
-            if (!existingIds.has(core.id)) {
-              merged.push(core);
-              try { await setDoc(doc(db, "operators", core.id), core); } catch (_) {}
-            }
+          // Hanya pastikan akun Admin utama (ADM-001) selalu ada agar tidak terkunci
+          const adminCore = CORE_STAFF.find(c => c.id === "ADM-001");
+          if (adminCore && !existingIds.has(adminCore.id)) {
+            merged.push(adminCore);
+            try { await setDoc(doc(db, "operators", adminCore.id), adminCore); } catch (_) {}
           }
           state.operators = merged;
           if (state.user) {
@@ -468,6 +469,11 @@
         const len = inp.value.length;
         inp.setSelectionRange(len, len);
       }
+    };
+
+    window.toggleGroupCollapse = (grpKey) => {
+      state.collapsedGroups[grpKey] = !state.collapsedGroups[grpKey];
+      render();
     };
 
     window.stepDate = (delta) => {
@@ -1947,34 +1953,33 @@
       };
 
       const staffLintas = state.operators.filter(o => (o.role === "Admin" || o.role === "QC") && matchesQuery(o));
+      const grupAList = state.operators.filter(o => o.group === "GRUP A" && matchesQuery(o));
+      const grupBList = state.operators.filter(o => o.group === "GRUP B" && matchesQuery(o));
+      const grupCList = state.operators.filter(o => o.group === "GRUP C" && matchesQuery(o));
       const totalMatched = state.operators.filter(matchesQuery).length;
 
-      // Helper baris ringkas 1-line per karyawan
-      const renderCompactPersonRow = (o, showGroupPill = false) => {
+      // Helper baris super padat 1-line per karyawan (2 kolom di tablet/layar lebar)
+      const renderCompactPersonRow = (o) => {
         const isCoreAdmin = o.id === "ADM-001";
         const roleBadge = o.role !== "Operator"
-          ? `<span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">${esc(o.role)}</span>`
+          ? `<span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">${esc(o.role === "Koordinator" ? "Koord" : o.role)}</span>`
           : "";
         const nickBadge = o.nickname
-          ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 shrink-0">${esc(o.nickname)}</span>`
-          : "";
-        const grpBadge = showGroupPill && o.group && o.group !== "ALL"
-          ? `<span class="text-[9px] font-bold text-slate-400 shrink-0">${esc(o.group.replace("GRUP ", "G-"))}</span>`
+          ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 shrink-0">${esc(o.nickname)}</span>`
           : "";
 
         return `
-          <div class="py-1.5 px-2.5 flex items-center justify-between gap-2 hover:bg-slate-50/80">
-            <div class="min-w-0 flex items-center gap-1.5 flex-wrap">
-              <span class="text-[10px] font-mono font-bold text-slate-400 shrink-0">${esc(o.id)}</span>
+          <div class="bg-white py-1.5 px-2.5 flex items-center justify-between gap-1.5 hover:bg-slate-50">
+            <div class="min-w-0 flex items-center gap-1.5">
+              <span class="text-[10px] font-mono font-semibold text-slate-400 shrink-0">${esc(o.id)}</span>
               <span class="text-xs font-bold text-slate-900 truncate">${esc(o.name)}</span>
               ${nickBadge}
               ${roleBadge}
-              ${grpBadge}
             </div>
             ${isAdmin ? `
               <div class="flex items-center gap-1 shrink-0">
                 <button type="button" onclick="openEditOpModal('${o.id}')"
-                  class="text-[11px] text-indigo-600 font-bold px-2 py-0.5 rounded-md bg-indigo-50/70 hover:bg-indigo-100">
+                  class="text-[10px] text-indigo-600 font-bold px-1.5 py-0.5 rounded bg-indigo-50/80 hover:bg-indigo-100">
                   Edit
                 </button>
                 ${!isCoreAdmin ? `
@@ -1983,7 +1988,7 @@
                     <button type="button" onclick="cancelDeleteOperator()" class="text-[10px] bg-slate-200 text-slate-700 font-bold px-1.5 py-0.5 rounded">Batal</button>
                   ` : `
                     <button type="button" onclick="askDeleteOperator('${o.id}')"
-                      class="text-[11px] text-rose-600 font-bold px-1.5 py-0.5 rounded-md hover:bg-rose-50" title="Hapus">
+                      class="text-[10px] text-rose-600 font-bold px-1.5 py-0.5 rounded hover:bg-rose-50" title="Hapus">
                       ✕
                     </button>
                   `}
@@ -1994,22 +1999,27 @@
         `;
       };
 
-      const groupSections = [
-        { key: "INTI", label: "Tim Inti (Admin & QC)", sub: "Lintas Shift", list: staffLintas },
-        ...["GRUP A", "GRUP B", "GRUP C"].map(grp => {
+      const allSections = [
+        ...["GRUP A", "GRUP B", "GRUP C"].map((grp, idx) => {
           const shiftNow = rot.getShiftForGroup(grp);
           const coordNow = rot.getCoordForShift(shiftNow);
+          const list = idx === 0 ? grupAList : idx === 1 ? grupBList : grupCList;
           return {
             key: grp,
             label: `${grp} • Koord: ${coordNow}`,
             sub: `Shift ${shiftNow}`,
-            list: state.operators.filter(o => o.group === grp && matchesQuery(o))
+            list
           };
-        })
-      ].filter(sec => state.opGroupFilter === "ALL" || state.opGroupFilter === sec.key);
+        }),
+        { key: "INTI", label: "Admin & QC", sub: "Lintas Shift", list: staffLintas }
+      ];
+
+      // Jika sedang mencari nama, otomatis tampilkan semua grup yang cocok
+      const activeGroupTab = q ? "ALL" : state.opGroupFilter;
+      const groupSections = allSections.filter(sec => activeGroupTab === "ALL" || activeGroupTab === sec.key);
 
       return `
-        <div class="space-y-2.5">
+        <div class="space-y-2">
           <div class="grid grid-cols-2 gap-1 bg-white p-1 rounded-xl border border-slate-200/80 shadow-xs">
             <button type="button" onclick="setFilter('masterSubTab','operators')"
               class="py-1.5 rounded-lg text-xs font-bold transition ${state.masterSubTab === 'operators' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600'}">
@@ -2022,58 +2032,46 @@
           </div>
 
           ${state.masterSubTab === "operators" ? `
-            <!-- Strip Info Rotasi Ringkas 1 Baris -->
-            <div class="bg-indigo-50/80 border border-indigo-200/80 px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-[11px]">
-              <span class="font-extrabold text-indigo-950 shrink-0">Rotasi:</span>
-              <div class="flex items-center gap-2 font-bold text-indigo-800 truncate">
-                <span>Pagi: <b>${rot.mapping.PAGI.replace("GRUP ", "")}</b></span>
-                <span>•</span>
-                <span>Siang: <b>${rot.mapping.SIANG.replace("GRUP ", "")}</b></span>
-                <span>•</span>
-                <span>Malam: <b>${rot.mapping.MALAM.replace("GRUP ", "")}</b></span>
-              </div>
-            </div>
-
-            <!-- Bar Kontrol: Cari + Tombol Buka Form Tambah -->
+            <!-- Bar Kontrol Ringkas: Tab Grup Langsung + Cari + Tambah -->
             <div class="bg-white p-2.5 rounded-2xl border border-slate-200/80 shadow-xs space-y-2">
-              <div class="flex items-center gap-1.5">
-                <input id="opSearchInput" type="text" value="${esc(state.opSearch)}"
-                  oninput="handleOpSearch(this.value)"
-                  placeholder="Cari nama, panggilan, atau ID..."
-                  class="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs font-medium text-slate-900 focus:outline-none focus:border-indigo-500" />
-                ${isAdmin ? `
-                  <button type="button" onclick="setFilter('showAddOpForm', ${!state.showAddOpForm})"
-                    class="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition ${state.showAddOpForm ? 'bg-slate-200 text-slate-800' : 'bg-indigo-600 text-white shadow-xs'}">
-                    ${state.showAddOpForm ? 'Tutup Form' : '+ Tambah'}
-                  </button>
-                ` : ""}
-              </div>
-
-              <!-- Filter Cepat per Grup -->
-              <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              <!-- Tab Switcher Grup 1-Klik (Tanpa Scroll) -->
+              <div class="grid grid-cols-5 gap-1 bg-slate-100 p-1 rounded-xl">
                 ${[
-                  { id: "ALL", text: `Semua (${totalMatched})` },
-                  { id: "INTI", text: "Admin & QC" },
-                  { id: "GRUP A", text: "Grup A" },
-                  { id: "GRUP B", text: "Grup B" },
-                  { id: "GRUP C", text: "Grup C" }
+                  { id: "GRUP A", text: `Grup A (${grupAList.length})` },
+                  { id: "GRUP B", text: `Grup B (${grupBList.length})` },
+                  { id: "GRUP C", text: `Grup C (${grupCList.length})` },
+                  { id: "INTI", text: `QC/Adm (${staffLintas.length})` },
+                  { id: "ALL", text: `Semua (${totalMatched})` }
                 ].map(tab => `
                   <button type="button" onclick="setFilter('opGroupFilter','${tab.id}')"
-                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 transition ${state.opGroupFilter === tab.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+                    class="py-1.5 px-1 rounded-lg text-[11px] font-extrabold truncate transition ${activeGroupTab === tab.id ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
                     ${tab.text}
                   </button>
                 `).join("")}
               </div>
 
+              <div class="flex items-center gap-1.5">
+                <input id="opSearchInput" type="text" value="${esc(state.opSearch)}"
+                  oninput="handleOpSearch(this.value)"
+                  placeholder="Cari nama, panggilan (cth: Dian A), atau NIK..."
+                  class="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs font-medium text-slate-900 focus:outline-none focus:border-indigo-500" />
+                ${isAdmin ? `
+                  <button type="button" onclick="setFilter('showAddOpForm', ${!state.showAddOpForm})"
+                    class="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition ${state.showAddOpForm ? 'bg-slate-200 text-slate-800' : 'bg-indigo-600 text-white shadow-xs'}">
+                    ${state.showAddOpForm ? 'Tutup' : '+ Tambah'}
+                  </button>
+                ` : ""}
+              </div>
+
               ${isAdmin && state.showAddOpForm ? `
                 <form onsubmit="addOperator(event)" class="pt-2 border-t border-slate-100 space-y-2">
                   <div class="grid grid-cols-3 gap-1.5">
-                    <input id="newOpId" required placeholder="ID (OP-104)"
+                    <input id="newOpId" required placeholder="NIK / ID"
                       class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
                     <select id="newOpGroup" class="px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-slate-50">
-                      <option value="GRUP A">GRUP A</option>
-                      <option value="GRUP B">GRUP B</option>
-                      <option value="GRUP C">GRUP C</option>
+                      <option value="GRUP A" ${activeGroupTab === 'GRUP A' ? 'selected' : ''}>GRUP A</option>
+                      <option value="GRUP B" ${activeGroupTab === 'GRUP B' ? 'selected' : ''}>GRUP B</option>
+                      <option value="GRUP C" ${activeGroupTab === 'GRUP C' ? 'selected' : ''}>GRUP C</option>
                     </select>
                     <select id="newOpRole" class="px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-slate-50">
                       <option value="Operator">Operator</option>
@@ -2095,22 +2093,29 @@
               ` : ""}
             </div>
 
-            <!-- Daftar Karyawan Padat per Kelompok -->
-            ${groupSections.map(sec => `
-              <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-                <div class="bg-slate-50 px-3 py-1.5 border-b border-slate-200/80 flex items-center justify-between">
-                  <span class="font-extrabold text-[11px] uppercase text-slate-800">${esc(sec.label)}</span>
-                  <span class="text-[10px] font-bold text-indigo-600">${esc(sec.sub)} • ${sec.list.length} org</span>
+            <!-- Daftar Karyawan Padat (Grid 2 Kolom di Tablet/Desktop, 1 Baris Tipis di HP) -->
+            ${groupSections.map(sec => {
+              const isCollapsed = activeGroupTab === "ALL" && !!state.collapsedGroups[sec.key];
+              return `
+                <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+                  <button type="button" onclick="toggleGroupCollapse('${sec.key}')"
+                    class="w-full bg-slate-50 hover:bg-slate-100/80 px-3 py-2 border-b border-slate-200/80 flex items-center justify-between text-left">
+                    <span class="font-extrabold text-[11px] uppercase text-slate-800">${esc(sec.label)}</span>
+                    <div class="flex items-center gap-2">
+                      <span class="text-[10px] font-bold text-indigo-600">${esc(sec.sub)} • ${sec.list.length} org</span>
+                      ${activeGroupTab === "ALL" ? `<span class="text-[10px] font-bold text-slate-400">${isCollapsed ? '▼' : '▲'}</span>` : ""}
+                    </div>
+                  </button>
+                  ${isCollapsed ? "" : sec.list.length === 0 ? `
+                    <div class="py-3 text-center text-[11px] text-slate-400">Belum ada data di kelompok ini</div>
+                  ` : `
+                    <div class="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:gap-px bg-slate-100">
+                      ${sec.list.map(o => renderCompactPersonRow(o)).join("")}
+                    </div>
+                  `}
                 </div>
-                ${sec.list.length === 0 ? `
-                  <div class="py-3 text-center text-[11px] text-slate-400">Tidak ada data cocok</div>
-                ` : `
-                  <div class="divide-y divide-slate-100">
-                    ${sec.list.map(o => renderCompactPersonRow(o, false)).join("")}
-                  </div>
-                `}
-              </div>
-            `).join("")}
+              `;
+            }).join("")}
           ` : `
             ${isAdmin ? `
               <form onsubmit="addTarget(event)" class="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-2 shadow-xs">
