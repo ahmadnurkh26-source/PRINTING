@@ -201,6 +201,8 @@
       sablonLine: "Line A",
       onlyNeedsOp: false,
       opGlobalFilter: "SCHEDULED",
+      rekapDivision: "ALL",
+      rekapShift: "ALL",
       date: getLocalTodayStr(),
       operators: [...DEFAULT_OPERATORS],
       schedules: {},
@@ -208,6 +210,7 @@
       releases: {},
       logs: [],
       targets: [],
+      syncMeta: null,
       masterSubTab: "operators",
       cellModal: null,
       setupModal: null,
@@ -271,7 +274,6 @@
         } else {
           const fromDb = snap.docs.map(d => normalizeOperator(d.data()));
           const existingIds = new Set(fromDb.map(o => o.id));
-          // Pastikan akun inti Admin, QC, dan Koordinator selalu tersedia meskipun database lama sudah berisi data
           const merged = [...fromDb];
           for (const core of CORE_STAFF) {
             if (!existingIds.has(core.id)) {
@@ -316,6 +318,13 @@
         if (!snap.empty) {
           state.targets = snap.docs.map(d => ({ docId: d.id, ...d.data() }));
           if (state.user && state.activeTab === "master") render();
+        }
+      }, () => {});
+
+      onSnapshot(doc(db, "sync_meta", "latest"), (snap) => {
+        if (snap.exists()) {
+          state.syncMeta = snap.data();
+          if (state.user && state.activeTab === "jadwal" && !state.cellModal && !state.inputModal && !state.setupModal) render();
         }
       }, () => {});
     }
@@ -380,7 +389,6 @@
       setFilter("date", shiftDateStr(state.date, delta));
     };
 
-    // Sinkronkan nilai input DOM modal sebelum render ulang atau simpan
     function syncCellModalFromDom() {
       if (!state.cellModal) return;
       const itemEl = document.getElementById("cellItemInput");
@@ -468,6 +476,7 @@
         unitId: m.unitId,
         unitName: m.unitName,
         operatorId: "",
+        operatorNameRaw: "",
         item: "",
         instruction: "",
         setupNote: "",
@@ -498,6 +507,7 @@
       const finalInst = String(m.instruction || "").trim();
       const finalSetupNote = String(m.setupNote || "").trim();
       const finalOpId = String(m.operatorId || "").trim();
+      const matchedOp = finalOpId ? state.operators.find(o => o.id === finalOpId) : null;
       let finalStatus = m.status || "OFF";
       if ((finalItem || finalOpId || finalInst) && finalStatus === "OFF") {
         finalStatus = "Running";
@@ -511,6 +521,7 @@
         unitId: m.unitId,
         unitName: m.unitName,
         operatorId: finalOpId,
+        operatorNameRaw: matchedOp ? matchedOp.name : "",
         item: finalItem,
         instruction: finalInst,
         setupNote: finalSetupNote,
@@ -608,6 +619,7 @@
                 unitId: u.id,
                 unitName: u.name,
                 operatorId: "",
+                operatorNameRaw: "",
                 item: prevSc.item || "",
                 instruction: prevSc.instruction || "MAIN",
                 setupNote: "",
@@ -644,7 +656,7 @@
         for (const u of units) {
           const key = getScheduleKey(state.division, sh, state.date, u.id);
           const sc = state.schedules[key];
-          if (sc && (sc.operatorId || sc.item || sc.status === "Running")) {
+          if (sc && (sc.operatorId || sc.operatorNameRaw || sc.item || sc.status === "Running")) {
             const updated = {
               ...sc,
               group: activeGroup,
@@ -653,7 +665,7 @@
               releasedAt: Date.now()
             };
             state.schedules[key] = updated;
-            if (sc.operatorId) assignedCount++;
+            if (sc.operatorId || sc.operatorNameRaw) assignedCount++;
             try { await setDoc(doc(db, "schedules", key), updated); } catch (_) {}
           }
         }
@@ -693,6 +705,7 @@
               unitId,
               unitName: `Pos Semprot ${i}`,
               operatorId: "",
+              operatorNameRaw: "",
               item: "",
               instruction: "",
               status: "OFF",
@@ -722,6 +735,7 @@
           unitId,
           unitName: `Pos Semprot ${nextNum}`,
           operatorId: "",
+          operatorNameRaw: "",
           item: "",
           instruction: "",
           status: "OFF",
@@ -797,26 +811,76 @@
       }
     };
 
-    // --- AKSI MASTER DATA (KHUSUS ADMIN) ---
+    // --- UNDUH REKAP KE CSV (EXCEL / GOOGLE SHEET) ---
+    window.exportRekapCsv = () => {
+      const rows = state.logs.filter(l => {
+        if (l.date !== state.date) return false;
+        if (state.rekapDivision !== "ALL" && l.division !== state.rekapDivision) return false;
+        if (state.rekapShift !== "ALL" && l.shift !== state.rekapShift) return false;
+        return true;
+      });
+      if (rows.length === 0) {
+        showToast("Tidak ada data rekap untuk diunduh pada filter ini.");
+        return;
+      }
+      const header = ["Tanggal", "Divisi", "Shift", "Grup", "Mesin/Pos", "ID Operator", "Nama Operator", "Item", "OK", "NG", "Catatan"];
+      const csvLines = [
+        header.join(","),
+        ...rows.map(r => [
+          r.date,
+          r.division,
+          r.shift,
+          r.group || "",
+          r.unitName,
+          r.operatorId,
+          r.operatorName,
+          r.item,
+          r.ok || 0,
+          r.ng || 0,
+          r.note || ""
+        ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(","))
+      ];
+      const blob = new Blob(["\uFEFF" + csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Rekap_PRINTING_${state.date}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast("File CSV rekap berhasil diunduh.");
+    };
+
+    // --- MANAJEMEN DATA KARYAWAN / QC / KOORD ---
     window.addOperator = async (e) => {
       e.preventDefault();
-      const id = document.getElementById("newOpId").value.trim().toUpperCase();
-      const name = document.getElementById("newOpName").value.trim();
-      const group = document.getElementById("newOpGroup").value;
-      const role = document.getElementById("newOpRole").value;
+      const idEl = document.getElementById("newOpId");
+      const nameEl = document.getElementById("newOpName");
+      const groupEl = document.getElementById("newOpGroup");
+      const roleEl = document.getElementById("newOpRole");
+      if (!idEl || !nameEl) return;
+
+      const id = idEl.value.trim().toUpperCase();
+      const name = nameEl.value.trim();
+      const role = normalizeRoleName(roleEl ? roleEl.value : "Operator");
+      const group = (role === "Admin" || role === "QC") ? "ALL" : (groupEl ? groupEl.value : "GRUP A");
+
       if (!id || !name) return;
-      const finalGroup = (role === "Admin" || role === "QC") ? "ALL" : group;
-      const op = { id, name, group: finalGroup, role };
-      const idx = state.operators.findIndex(o => o.id === id);
-      if (idx >= 0) state.operators[idx] = op;
-      else state.operators.push(op);
-      render();
+      if (state.operators.some(o => o.id.toLowerCase() === id.toLowerCase())) {
+        showToast(`ID ${id} sudah terdaftar.`);
+        return;
+      }
+
+      const newOp = { id, name, role, group };
+      state.operators.push(newOp);
       e.target.reset();
-      showToast(`${role} ${name} (${id}) tersimpan.`);
+      render();
+      showToast(`${name} (${id}) berhasil ditambahkan.`);
       try {
-        await setDoc(doc(db, "operators", id), op);
+        await setDoc(doc(db, "operators", id), newOp);
       } catch (err) {
-        console.warn("Firestore operator sync:", err.message);
+        showToast("Gagal sinkron ke server: " + err.message);
       }
     };
 
@@ -908,9 +972,9 @@
       units.forEach(u => {
         shifts.forEach(sh => {
           const sc = state.schedules[getScheduleKey(state.division, sh, state.date, u.id)];
-          if (sc && (sc.item || sc.operatorId)) {
+          if (sc && (sc.item || sc.operatorId || sc.operatorNameRaw)) {
             filledCellsCount++;
-            if (sc.item && !sc.operatorId) missingOpCount++;
+            if (sc.item && !(sc.operatorId || sc.operatorNameRaw)) missingOpCount++;
           }
         });
       });
@@ -918,14 +982,24 @@
       const displayedUnits = state.onlyNeedsOp
         ? units.filter(u => shifts.some(sh => {
             const sc = state.schedules[getScheduleKey(state.division, sh, state.date, u.id)];
-            return sc && sc.item && !sc.operatorId;
+            return sc && sc.item && !(sc.operatorId || sc.operatorNameRaw);
           }))
         : units;
 
       const allReleased = shifts.every(sh => state.releases[getReleaseKey(state.division, sh, state.date)]?.released);
+      const syncBanner = state.syncMeta ? `
+        <div class="bg-emerald-50 border border-emerald-200/90 px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-2 text-xs">
+          <div class="min-w-0">
+            <div class="font-extrabold text-emerald-900 truncate">Terhubung Google Sheet: ${esc(state.syncMeta.sheetName || "Jadwal Mingguan")}</div>
+            <div class="text-[11px] text-emerald-700">Sinkron terakhir: ${esc(state.syncMeta.syncedAtLabel || "-")} (${state.syncMeta.syncedCells || 0} sel)</div>
+          </div>
+          <span class="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold shrink-0">HYBRID</span>
+        </div>
+      ` : "";
 
       return `
         <div class="space-y-3">
+          ${syncBanner}
           <div class="bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200/80 space-y-2.5">
             <div class="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
               ${["Sablon", "Cat Semprot", "ROTARI"].map(d => `
@@ -1047,15 +1121,16 @@
 
                           ${shifts.map(sh => {
                             const key = getScheduleKey(state.division, sh, state.date, u.id);
-                            const sc = state.schedules[key] || { item: "", instruction: "", setupNote: "", operatorId: "", status: "OFF" };
+                            const sc = state.schedules[key] || { item: "", instruction: "", setupNote: "", operatorId: "", operatorNameRaw: "", status: "OFF" };
                             const opObj = sc.operatorId ? state.operators.find(o => o.id === sc.operatorId) : null;
-                            const opLabel = opObj ? opObj.name : sc.operatorId;
-                            const needsOp = !!(sc.item && !sc.operatorId);
+                            const opLabel = opObj ? opObj.name : (sc.operatorNameRaw || sc.operatorId);
+                            const hasOperator = !!(sc.operatorId || sc.operatorNameRaw);
+                            const needsOp = !!(sc.item && !hasOperator);
                             const cellBg = needsOp
                               ? "bg-amber-50 active:bg-amber-100"
                               : sc.status === "Setup"
                               ? "bg-purple-50/70 active:bg-purple-100"
-                              : sc.item || sc.operatorId
+                              : sc.item || hasOperator
                               ? "bg-white active:bg-indigo-50"
                               : "bg-slate-50/40 active:bg-slate-100";
 
@@ -1067,7 +1142,7 @@
                               <td onclick="openCellModal('${u.id}','${sh}')" class="border-r border-slate-300 p-0 align-middle cursor-pointer ${cellBg}">
                                 <button type="button" onclick="event.stopPropagation(); openCellModal('${u.id}','${sh}')"
                                   class="w-full h-full min-h-[58px] p-2 flex flex-col items-center justify-center text-center focus:outline-none">
-                                  ${(!sc.item && !sc.instruction && !sc.operatorId && !sc.setupNote) ? `
+                                  ${(!sc.item && !sc.instruction && !hasOperator && !sc.setupNote) ? `
                                     <span class="text-[11px] font-semibold text-slate-400">+ Isi</span>
                                   ` : `
                                     <div class="space-y-0.5 leading-tight">
@@ -1264,11 +1339,16 @@
       const myGroup = state.user.group || "GRUP A";
       const myShiftThisWeek = rot.getShiftForGroup(myGroup);
       const myCoord = rot.getCoordForShift(myShiftThisWeek);
+      const userNameNorm = (state.user.name || "").trim().toLowerCase();
+      const userIdNorm = (state.user.id || "").trim().toLowerCase();
 
       const myTasks = Object.values(state.schedules).filter(sc => {
-        if (sc.date !== state.date || sc.operatorId !== state.user.id) return false;
+        if (sc.date !== state.date) return false;
+        const matchId = sc.operatorId && sc.operatorId.trim().toLowerCase() === userIdNorm;
+        const matchRawName = sc.operatorNameRaw && sc.operatorNameRaw.trim().toLowerCase() === userNameNorm;
+        if (!matchId && !matchRawName) return false;
         const relKey = getReleaseKey(sc.division, sc.shift, sc.date);
-        return !!(sc.released || (state.releases[relKey] && state.releases[relKey].released));
+        return !!(sc.released || sc.source === "google_sheet" || (state.releases[relKey] && state.releases[relKey].released));
       });
 
       return `
@@ -1346,18 +1426,27 @@
     function renderOperatorGlobalSchedule(rot) {
       const globalGroup = rot.getGroupForShift(state.shift);
       const globalCoord = rot.getCoordForShift(state.shift);
-      const allUnits = getMatrixUnits();
+      const allUnits = state.division === "Sablon"
+        ? SABLON_MACHINES
+        : state.division === "ROTARI"
+        ? ROTARI_MACHINES
+        : getMatrixUnits();
 
+      const userNameNorm = (state.user.name || "").trim().toLowerCase();
+      const userIdNorm = (state.user.id || "").trim().toLowerCase();
       const enrichedUnits = allUnits.map(u => {
         const key = getScheduleKey(state.division, state.shift, state.date, u.id);
-        const sc = state.schedules[key] || { operatorId: "", item: "", instruction: "", status: "OFF" };
+        const sc = state.schedules[key] || { operatorId: "", operatorNameRaw: "", item: "", instruction: "", status: "OFF" };
         const opObj = sc.operatorId ? state.operators.find(o => o.id === sc.operatorId) : null;
-        const hasActivity = !!(sc.operatorId || sc.item || sc.status === "Running" || sc.status === "Setup");
+        const resolvedOpName = opObj ? opObj.name : (sc.operatorNameRaw || sc.operatorId || "Kosong");
+        const isMine = (sc.operatorId && sc.operatorId.trim().toLowerCase() === userIdNorm) ||
+                       (sc.operatorNameRaw && sc.operatorNameRaw.trim().toLowerCase() === userNameNorm);
+        const hasActivity = !!(sc.operatorId || sc.operatorNameRaw || sc.item || sc.status === "Running" || sc.status === "Setup");
         return {
           ...u,
           sc,
-          opName: opObj ? opObj.name : (sc.operatorId || "Kosong"),
-          isMine: sc.operatorId === state.user.id,
+          opName: resolvedOpName,
+          isMine,
           hasActivity
         };
       });
@@ -1431,7 +1520,7 @@
                           ${row.isMine ? `<span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-600 text-white shrink-0">Anda</span>` : ""}
                         </div>
                         <div class="text-[11px] text-slate-600 truncate mt-0.5">
-                          <span class="font-semibold ${row.sc.operatorId ? 'text-slate-800' : 'text-slate-400'}">${esc(row.opName)}</span>
+                          <span class="font-semibold ${(row.sc.operatorId || row.sc.operatorNameRaw) ? 'text-slate-800' : 'text-slate-400'}">${esc(row.opName)}</span>
                           ${row.sc.instruction ? ` • <span class="text-rose-600 font-bold">${esc(row.sc.instruction)}</span>` : ""}
                         </div>
                       </div>
@@ -1522,25 +1611,52 @@
       const filtered = state.logs.filter(l => {
         if (l.date !== state.date) return false;
         if (isOperator) return l.operatorId === state.user.id;
+        if (state.rekapDivision !== "ALL" && l.division !== state.rekapDivision) return false;
+        if (state.rekapShift !== "ALL" && l.shift !== state.rekapShift) return false;
         return true;
       });
       const totalOk = filtered.reduce((s, l) => s + (l.ok || 0), 0);
       const totalNg = filtered.reduce((s, l) => s + (l.ng || 0), 0);
+      const totalAll = totalOk + totalNg;
+      const okRate = totalAll > 0 ? Math.round((totalOk / totalAll) * 100) : 100;
 
       return `
         <div class="space-y-3">
-          <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 flex items-center justify-between shadow-sm">
-            <div>
-              <span class="text-xs font-bold text-slate-500 uppercase">Tanggal Rekap</span>
-              <div class="text-[11px] font-bold text-indigo-600">${rot.dayName} • ${rot.periodLabel}</div>
+          <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 space-y-2.5 shadow-sm">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <span class="text-xs font-bold text-slate-500 uppercase">Tanggal Rekap</span>
+                <div class="text-[11px] font-bold text-indigo-600">${rot.dayName} • ${rot.periodLabel}</div>
+              </div>
+              <input type="date" value="${state.date}" onchange="setFilter('date', this.value)"
+                class="px-3 py-1.5 rounded-xl border border-slate-200 text-sm font-bold text-slate-800 bg-slate-50" />
             </div>
-            <input type="date" value="${state.date}" onchange="setFilter('date', this.value)"
-              class="px-3 py-1.5 rounded-xl border border-slate-200 text-sm font-bold text-slate-800 bg-slate-50" />
+
+            ${!isOperator ? `
+              <div class="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
+                <select onchange="setFilter('rekapDivision', this.value)" class="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800">
+                  <option value="ALL" ${state.rekapDivision === "ALL" ? "selected" : ""}>Semua Divisi</option>
+                  <option value="Sablon" ${state.rekapDivision === "Sablon" ? "selected" : ""}>Sablon</option>
+                  <option value="Cat Semprot" ${state.rekapDivision === "Cat Semprot" ? "selected" : ""}>Cat Semprot</option>
+                  <option value="ROTARI" ${state.rekapDivision === "ROTARI" ? "selected" : ""}>ROTARI</option>
+                </select>
+                <select onchange="setFilter('rekapShift', this.value)" class="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800">
+                  <option value="ALL" ${state.rekapShift === "ALL" ? "selected" : ""}>Semua Shift</option>
+                  <option value="PAGI" ${state.rekapShift === "PAGI" ? "selected" : ""}>Shift PAGI</option>
+                  <option value="SIANG" ${state.rekapShift === "SIANG" ? "selected" : ""}>Shift SIANG</option>
+                  <option value="MALAM" ${state.rekapShift === "MALAM" ? "selected" : ""}>Shift MALAM</option>
+                </select>
+              </div>
+              <button type="button" onclick="exportRekapCsv()"
+                class="w-full py-2 rounded-xl bg-slate-900 active:bg-slate-800 text-white text-xs font-bold">
+                Unduh Laporan CSV (Excel / Sheet)
+              </button>
+            ` : ""}
           </div>
 
           <div class="grid grid-cols-2 gap-2.5">
             <div class="bg-white border border-emerald-200 p-4 rounded-2xl shadow-sm">
-              <div class="text-[11px] text-emerald-600 font-bold uppercase">${isOperator ? "Hasil OK Anda" : "Total Hasil OK"}</div>
+              <div class="text-[11px] text-emerald-600 font-bold uppercase">${isOperator ? "Hasil OK Anda" : "Total Hasil OK"} (${okRate}%)</div>
               <div class="text-2xl font-black text-slate-900 mt-1">${totalOk.toLocaleString("id-ID")} <span class="text-xs font-semibold text-slate-400">pcs</span></div>
             </div>
             <div class="bg-white border border-rose-200 p-4 rounded-2xl shadow-sm">
@@ -1554,19 +1670,25 @@
               <div class="bg-white p-6 rounded-2xl text-center text-sm text-slate-500 border border-slate-200/80 shadow-sm">
                 Belum ada laporan hasil pada tanggal ini.
               </div>
-            ` : filtered.map(l => `
-              <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 flex items-center justify-between shadow-sm">
-                <div>
-                  <div class="text-[11px] font-bold text-indigo-600">${esc(l.division)} • Shift ${esc(l.shift)} (${esc(l.group || "-")}) • ${esc(l.unitName)}</div>
-                  <div class="font-bold text-sm text-slate-900 mt-0.5">${esc(l.item)}</div>
-                  <div class="text-xs text-slate-500">Op: ${esc(l.operatorName)} (${esc(l.operatorId)})</div>
+            ` : filtered.map(l => {
+              const tgt = state.targets.find(t => t.division === l.division && t.item.trim().toLowerCase() === (l.item || "").trim().toLowerCase());
+              const pct = tgt && tgt.qty > 0 ? Math.round(((l.ok || 0) / tgt.qty) * 100) : null;
+              return `
+                <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 flex items-center justify-between gap-2 shadow-sm">
+                  <div class="min-w-0">
+                    <div class="text-[11px] font-bold text-indigo-600">${esc(l.division)} • Shift ${esc(l.shift)} (${esc(l.group || "-")}) • ${esc(l.unitName)}</div>
+                    <div class="font-bold text-sm text-slate-900 mt-0.5 truncate">${esc(l.item)}</div>
+                    <div class="text-xs text-slate-500">Op: ${esc(l.operatorName)} (${esc(l.operatorId)})</div>
+                    ${l.note ? `<div class="text-[11px] text-amber-700 font-medium mt-0.5">Catatan: ${esc(l.note)}</div>` : ""}
+                    ${pct !== null ? `<div class="text-[10px] font-extrabold text-indigo-600 mt-0.5">Target: ${tgt.qty.toLocaleString("id-ID")} pcs (${pct}%)</div>` : ""}
+                  </div>
+                  <div class="text-right shrink-0">
+                    <div class="text-sm font-black text-emerald-600">OK: ${l.ok}</div>
+                    <div class="text-xs font-bold text-rose-600">NG: ${l.ng}</div>
+                  </div>
                 </div>
-                <div class="text-right">
-                  <div class="text-sm font-black text-emerald-600">OK: ${l.ok}</div>
-                  <div class="text-xs font-bold text-rose-600">NG: ${l.ng}</div>
-                </div>
-              </div>
-            `).join("")}
+              `;
+            }).join("")}
           </div>
         </div>
       `;
@@ -1785,6 +1907,12 @@
                 <input type="number" min="0" oninput="state.inputModal.ng = this.value"
                   placeholder="0" class="w-full px-3 py-2.5 rounded-xl border border-rose-300 bg-rose-50/70 text-rose-900 text-sm font-bold" />
               </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Catatan / Jenis Reject (Opsional)</label>
+              <input type="text" value="${esc(m.note)}" oninput="state.inputModal.note = this.value"
+                placeholder="Contoh: Tinta bleber 3, misprint 2" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
             </div>
 
             <button type="submit" class="w-full py-3 rounded-2xl bg-indigo-600 active:bg-indigo-700 text-white font-bold text-sm shadow-sm">
