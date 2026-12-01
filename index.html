@@ -335,7 +335,7 @@
       }, () => {});
 
       onSnapshot(collection(db, "schedules"), (snap) => {
-        const map = { ...state.schedules };
+        const map = {};
         snap.docs.forEach(d => { map[d.id] = d.data(); });
         state.schedules = map;
         if (state.user && state.activeTab === "jadwal" && !state.cellModal && !state.inputModal && !state.setupModal) render();
@@ -1149,7 +1149,7 @@
         <div class="bg-emerald-50 border border-emerald-200/90 px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-2 text-xs">
           <div class="min-w-0">
             <div class="font-extrabold text-emerald-900 truncate">Terhubung Google Sheet: ${esc(state.syncMeta.sheetName || "Jadwal Mingguan")}</div>
-            <div class="text-[11px] text-emerald-700">Sinkron terakhir: ${esc(state.syncMeta.syncedAtLabel || "-")} (${state.syncMeta.syncedCells || 0} sel)</div>
+            <div class="text-[11px] text-emerald-700">Sinkron terakhir: ${esc(state.syncMeta.syncedAtLabel || "-")} • Isian Web masuk ke Sheet otomatis ≤1 menit</div>
           </div>
           <span class="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold shrink-0">2-ARAH</span>
         </div>
