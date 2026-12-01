@@ -572,7 +572,9 @@
         instruction: "",
         setupNote: "",
         status: "OFF",
-        released: false
+        released: false,
+        source: "web",
+        updatedAt: Date.now()
       };
       state.schedules[key] = cleared;
       state.cellModal = null;
@@ -618,6 +620,7 @@
         setupNote: finalSetupNote,
         status: finalStatus,
         released: alreadyReleased,
+        source: "web",
         updatedBy: `${state.user.name || state.user.id} (${state.user.role || "Staff"})`,
         updatedAt: Date.now()
       };
@@ -626,7 +629,7 @@
 
       if (finalSetupNote) {
         const sKey = getSetupKey(m.division, m.unitId);
-        const sData = { division: m.division, unitId: m.unitId, setupItem: finalSetupNote, updatedAt: Date.now() };
+        const sData = { division: m.division, unitId: m.unitId, setupItem: finalSetupNote, source: "web", updatedAt: Date.now() };
         state.machineSetups[sKey] = sData;
         try { await setDoc(doc(db, "machine_setups", sKey), sData); } catch (_) {}
       }
@@ -672,6 +675,7 @@
         division: m.division,
         unitId: m.unitId,
         setupItem: String(val || "").trim(),
+        source: "web",
         updatedAt: Date.now()
       };
       state.machineSetups[sKey] = sData;
@@ -1147,7 +1151,7 @@
             <div class="font-extrabold text-emerald-900 truncate">Terhubung Google Sheet: ${esc(state.syncMeta.sheetName || "Jadwal Mingguan")}</div>
             <div class="text-[11px] text-emerald-700">Sinkron terakhir: ${esc(state.syncMeta.syncedAtLabel || "-")} (${state.syncMeta.syncedCells || 0} sel)</div>
           </div>
-          <span class="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold shrink-0">HYBRID</span>
+          <span class="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold shrink-0">2-ARAH</span>
         </div>
       ` : "";
 
