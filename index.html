@@ -1761,7 +1761,7 @@
       const rot = getRotationInfo(state.date);
       const myGroup = state.user.group || "GRUP A";
       const activeShift = rot.getShiftForGroup(myGroup);
-      const units = getMatrixUnits();
+      const units = state.division === "Sablon" ? SABLON_MACHINES : getMatrixUnits();
 
       const shiftItems = units
         .map(u => {
@@ -1769,6 +1769,24 @@
           return { unit: u, sc };
         })
         .filter(row => row.sc && (row.sc.item || row.sc.operatorId || row.sc.operatorNameRaw));
+
+      const renderCompactGlobalCard = ({ unit, sc }) => {
+        const opObj = sc.operatorId ? state.operators.find(o => o.id === sc.operatorId) : null;
+        const opLabel = opObj ? (opObj.nickname || opObj.name) : (sc.operatorNameRaw || "Kosong");
+        const isMe = sc.operatorId && sc.operatorId === state.user.id;
+        return `
+          <div class="p-1.5 sm:p-2 rounded-xl border ${isMe ? 'bg-sky-50 border-sky-300' : 'bg-[#fafafa] border-slate-200/80'} space-y-0.5">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[10px] sm:text-xs font-black text-slate-900 shrink-0">${esc(unit.shortCode)}</span>
+              <span class="text-[9px] sm:text-[10px] font-extrabold truncate ${isMe ? 'text-[#0095f6]' : 'text-slate-600'}">${esc(opLabel)}</span>
+            </div>
+            <div class="text-[9px] sm:text-[11px] font-extrabold text-slate-800 uppercase leading-tight line-clamp-2">
+              ${esc(sc.item || "-")}
+            </div>
+            ${sc.instruction ? `<div class="text-[8px] sm:text-[9px] font-bold text-rose-500 leading-tight truncate">${esc(sc.instruction)}</div>` : ""}
+          </div>
+        `;
+      };
 
       return `
         <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
@@ -1784,27 +1802,25 @@
             <div class="p-4 text-center text-xs text-slate-400">
               Belum ada jadwal ${esc(state.division)} untuk shift ${activeShift} pada tanggal ini.
             </div>
-          ` : `
-            <div class="divide-y divide-slate-100">
-              ${shiftItems.map(({ unit, sc }) => {
-                const opObj = sc.operatorId ? state.operators.find(o => o.id === sc.operatorId) : null;
-                const opLabel = opObj ? opObj.name : (sc.operatorNameRaw || "Belum diisi");
-                const isMe = sc.operatorId && sc.operatorId === state.user.id;
+          ` : state.division === "Sablon" ? `
+            <div class="p-2 sm:p-3 grid grid-cols-3 gap-1.5 sm:gap-2.5 items-start">
+              ${["Line A", "Line B", "Line C"].map(ln => {
+                const colItems = shiftItems.filter(row => row.unit.line === ln);
                 return `
-                  <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 ${isMe ? 'bg-sky-50/70' : ''}">
-                    <div class="min-w-0">
-                      <div class="flex items-center gap-1.5">
-                        <span class="text-xs font-black text-slate-900">${esc(unit.shortCode)}</span>
-                        <span class="text-xs font-extrabold text-slate-800 uppercase truncate">${esc(sc.item || "-")}</span>
-                      </div>
-                      ${sc.instruction ? `<div class="text-[10px] font-bold text-rose-500">${esc(sc.instruction)}</div>` : ""}
+                  <div class="space-y-1.5 min-w-0">
+                    <div class="text-center py-1 rounded-lg bg-slate-100 text-[10px] sm:text-xs font-extrabold text-slate-800">
+                      ${ln} (${colItems.length})
                     </div>
-                    <span class="text-[11px] font-extrabold shrink-0 ${isMe ? 'text-[#0095f6]' : 'text-slate-600'}">
-                      ${esc(opLabel)}
-                    </span>
+                    ${colItems.length === 0 ? `
+                      <div class="py-3 text-center text-[10px] text-slate-400 border border-dashed border-slate-200 rounded-xl">-</div>
+                    ` : colItems.map(renderCompactGlobalCard).join("")}
                   </div>
                 `;
               }).join("")}
+            </div>
+          ` : `
+            <div class="p-2 sm:p-3 grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2.5">
+              ${shiftItems.map(renderCompactGlobalCard).join("")}
             </div>
           `}
         </div>
