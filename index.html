@@ -731,7 +731,8 @@
         item: existing.item || "",
         instruction: existing.instruction || "",
         operatorId: existing.operatorId || "",
-        status: existing.status || "Running"
+        status: existing.status || "Running",
+        note: existing.note || ""
       };
       render();
     }
@@ -754,7 +755,7 @@
       if (dt.getDay() === 0) {
         const sunDoc = state.schedules[getScheduleDocId(prevDate, division, "MALAM", unitId)];
         const hasSunAny = Object.values(state.schedules).some(
-          sc => sc && sc.date === prevDate && sc.division === division && (sc.item || sc.instruction)
+          sc => sc && sc.date === prevDate && sc.division === division && (sc.item || sc.instruction || sc.note)
         );
         if (!sunDoc && !hasSunAny) {
           prevDate = shiftDateStr(dateStr, -2);
@@ -773,13 +774,14 @@
       const prevSrc = getPreviousShiftSource(m.date, m.division, m.shift, m.unitId);
       const prevDocId = getScheduleDocId(prevSrc.date, m.division, prevSrc.shift, m.unitId);
       const prevSc = state.schedules[prevDocId];
-      if (!prevSc || (!prevSc.item && !prevSc.instruction)) {
+      if (!prevSc || (!prevSc.item && !prevSc.instruction && !prevSc.note)) {
         showToast(`Kolom ${prevSrc.label} pada mesin ini masih kosong`, "error");
         return;
       }
       m.item = prevSc.item || "";
       m.instruction = prevSc.instruction || "";
       m.status = prevSc.status || "Running";
+      m.note = prevSc.note || "";
       showToast(`Disalin dari ${prevSrc.label}`, "success");
       render();
     }
@@ -800,6 +802,17 @@
       render();
     }
 
+    function setCellStatusSwitch(newStatus) {
+      if (!state.cellModal) return;
+      state.cellModal.status = newStatus;
+      if (newStatus === "Setup" && !state.cellModal.instruction) {
+        state.cellModal.instruction = "SETUP";
+      } else if (newStatus !== "Setup" && state.cellModal.instruction === "SETUP") {
+        state.cellModal.instruction = "";
+      }
+      render();
+    }
+
     async function saveCellSchedule(e) {
       if (e) e.preventDefault();
       if (!state.cellModal) return;
@@ -807,8 +820,9 @@
       const opObj = m.operatorId ? state.operators.find(o => o.id === m.operatorId) : null;
       const cleanItem = String(m.item || "").trim().toUpperCase();
       const cleanInst = String(m.instruction || "").trim();
+      const cleanNote = String(m.note || "").trim();
 
-      if (!cleanItem && !cleanInst && !opObj && m.status !== "Setup" && m.status !== "OFF") {
+      if (!cleanItem && !cleanInst && !cleanNote && !opObj && m.status !== "Setup" && m.status !== "OFF") {
         delete state.schedules[m.docId];
         state.cellModal = null;
         render();
@@ -827,6 +841,7 @@
         operatorNameRaw: opObj ? opObj.name : "",
         item: cleanItem,
         instruction: cleanInst,
+        note: cleanNote,
         status: m.status || "Running",
         released: true,
         source: "web",
@@ -850,7 +865,7 @@
       showToast("Sel jadwal dikosongkan", "info");
     }
 
-    // --- KETERANGAN MESIN (KOLOM KANAN TABEL) ---
+    // --- KETERANGAN MESIN (KOLOM KET DI KANAN TABEL) ---
     function openSetupModal(unitId) {
       if (!state.user || state.user.role === "Operator" || state.user.role === "Koordinator") return;
       const machines = getMachinesForDivision(state.division);
@@ -1188,7 +1203,7 @@
         const docId = getScheduleDocId(state.date, state.division, shift, unit.id);
         const sc = state.schedules[docId];
         const setupFlag = isScheduleSetup(sc);
-        const hasItem = sc && (sc.item || sc.instruction || setupFlag);
+        const hasItem = sc && (sc.item || sc.instruction || sc.note || setupFlag);
         const opObj = sc && sc.operatorId ? state.operators.find(o => o.id === sc.operatorId) : null;
         const opDisplay = opObj ? opObj.name : (sc && sc.operatorNameRaw ? sc.operatorNameRaw : "");
         const needsOp = hasItem && !opDisplay && (!sc || sc.status !== "OFF");
@@ -1216,6 +1231,7 @@
               ` : hasItem ? `
                 ${sc.item ? `<div class="text-[9.5px] font-extrabold text-slate-900 uppercase break-words line-clamp-2">${esc(sc.item)}</div>` : ""}
                 ${instText ? `<div class="text-[8px] font-extrabold text-rose-600 leading-none">${esc(instText)}</div>` : ""}
+                ${sc.note ? `<div class="text-[7.5px] font-semibold text-slate-500 leading-tight line-clamp-2">${esc(sc.note)}</div>` : ""}
                 <div class="w-full border-t border-slate-200/80 pt-0.5 mt-0.5">
                   ${opDisplay ? `
                     <div class="text-[9px] font-bold text-[#0095f6] truncate">${esc(opDisplay)}</div>
@@ -1239,7 +1255,7 @@
             <div class="grid grid-cols-4 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#dbdbdb]/80">
               ${["Line A", "Line B", "Line C", "ALL"].map(ln => `
                 <button type="button" onclick="setFilter('sablonLine','${ln}')"
-                  class="py-1.5 rounded-xl text-[11px] font-extrabold transition ${state.sablonLine === ln ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-50'}">
+                  class="py-1.5 rounded-xl text-[11px] font-extrabold transition ${state.sablonLine === ln ? 'bg-[#0095f6] text-white' : 'text-slate-500 hover:bg-slate-50'}">
                   ${ln === "ALL" ? "Semua (29)" : ln}
                 </button>
               `).join("")}
@@ -1248,24 +1264,24 @@
 
           <div class="bg-white rounded-2xl border border-[#dbdbdb]/90 overflow-hidden shadow-2xs">
             <div class="overflow-x-auto">
-              <table class="w-[400px] table-fixed border-collapse text-center mx-auto">
+              <table class="w-full table-fixed border-collapse text-center">
                 <thead>
-                  <tr class="bg-slate-900 text-white text-[9px] font-extrabold uppercase tracking-tight">
-                    <th class="w-[46px] sticky left-0 z-20 bg-slate-900 border-r border-slate-700 py-2 px-0.5 text-center">
+                  <tr class="bg-[#0095f6] text-white text-[9px] font-extrabold uppercase tracking-tight">
+                    <th class="w-[11%] bg-[#0095f6] border-r border-white/25 py-2 px-0.5 text-center text-white">
                       MESIN
                     </th>
                     ${shifts.map(sh => {
                       const grp = rot.getGroupForShift(sh);
                       const coord = rot.getCoordForShift(sh);
                       return `
-                        <th class="w-[96px] border-r border-slate-700 py-1.5 px-1 text-center">
+                        <th class="w-[23%] border-r border-white/25 py-1.5 px-0.5 text-center">
                           <div class="text-[9.5px] font-black text-white">${sh}</div>
-                          <div class="text-[8px] font-extrabold text-sky-300">${esc(grp)}</div>
-                          <div class="text-[7.5px] font-semibold text-slate-300 truncate">${esc(coord)}</div>
+                          <div class="inline-block px-1.5 py-[0.5px] rounded-full bg-white/20 text-[7.5px] font-extrabold text-white">${esc(grp)}</div>
+                          <div class="text-[7.5px] font-bold text-white/95 truncate">${esc(coord)}</div>
                         </th>
                       `;
                     }).join("")}
-                    <th class="w-[66px] py-2 px-1 text-center">KET</th>
+                    <th class="w-[20%] bg-[#0081d6] py-2 px-0.5 text-center text-white">KET</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1277,24 +1293,24 @@
 
                     return `
                       ${showLineBanner ? `
-                        <tr class="bg-slate-100">
-                          <td colspan="5" class="py-1 px-2 text-[9.5px] font-black uppercase text-slate-600 border-b border-slate-200 text-center">
+                        <tr class="bg-sky-50/80">
+                          <td colspan="5" class="py-1 px-2 text-[9.5px] font-black uppercase text-[#0095f6] border-b border-sky-100 text-center">
                             ${esc(unit.line)}
                           </td>
                         </tr>
                       ` : ""}
                       <tr>
-                        <td class="sticky left-0 z-10 bg-[#fafafa] border-b border-r border-slate-200 py-1 px-0.5 text-center align-middle">
+                        <td class="bg-[#fafafa] border-b border-r border-slate-200 py-1 px-0.5 text-center align-middle">
                           <div class="text-[9.5px] font-black text-slate-900 leading-tight">${esc(unit.shortCode)}</div>
                           ${state.division === "ROTARI" ? `<div class="text-[7.5px] text-slate-500 leading-tight line-clamp-2">${esc(unit.name)}</div>` : ""}
                         </td>
                         ${shifts.map(sh => renderShiftCell(unit, sh)).join("")}
                         <td ${canEdit ? `onclick="openSetupModal('${esc(unit.id)}')"` : ""}
-                          class="border-b border-slate-200 p-1 align-middle text-center ${canEdit ? 'cursor-pointer hover:bg-slate-50' : ''}">
+                          class="border-b border-slate-200 bg-sky-50/20 p-1 align-middle text-center ${canEdit ? 'cursor-pointer hover:bg-sky-50/60' : ''}">
                           ${setupObj && setupObj.setupItem ? `
-                            <div class="text-[8.5px] font-bold text-slate-700 leading-tight break-words line-clamp-3">${esc(setupObj.setupItem)}</div>
+                            <div class="text-[8.5px] font-bold text-slate-800 leading-tight break-words line-clamp-3">${esc(setupObj.setupItem)}</div>
                           ` : `
-                            <span class="text-[9px] text-slate-300">-</span>
+                            <span class="text-[9px] text-slate-400 font-semibold">${canEdit ? '+ Ket' : '-'}</span>
                           `}
                         </td>
                       </tr>
@@ -1344,17 +1360,24 @@
               <div class="space-y-2">
                 ${myTasks.map(sc => {
                   const setupFlag = isScheduleSetup(sc);
+                  const setupObj = state.machineSetups[`${sc.division}_${sc.unitId}`];
                   return `
                     <div class="p-3 rounded-2xl border ${setupFlag ? 'border-purple-200 bg-purple-50/40' : 'border-sky-200 bg-sky-50/40'} flex items-center justify-between gap-2.5">
                       <div class="min-w-0 space-y-0.5">
                         <div class="flex items-center gap-1.5 flex-wrap">
-                          <span class="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[10px] font-black">${esc(sc.division)}</span>
+                          <span class="px-2 py-0.5 rounded-md bg-[#0095f6] text-white text-[10px] font-black">${esc(sc.division)}</span>
                           <span class="text-xs font-extrabold text-slate-900">${esc(sc.unitName || sc.unitId)}</span>
                           ${setupFlag ? `<span class="px-2 py-0.5 rounded-md bg-purple-600 text-white text-[9.5px] font-black">JADWAL SETUP</span>` : ""}
                         </div>
                         <div class="text-sm font-black text-slate-900 uppercase">${esc(sc.item || "-")}</div>
                         ${sc.instruction && sc.instruction.toUpperCase() !== "SETUP" ? `
                           <div class="text-[11px] font-extrabold text-rose-600">${esc(sc.instruction)}</div>
+                        ` : ""}
+                        ${sc.note ? `
+                          <div class="text-[10.5px] font-semibold text-slate-600">Catatan: ${esc(sc.note)}</div>
+                        ` : ""}
+                        ${setupObj && setupObj.setupItem ? `
+                          <div class="text-[10.5px] font-semibold text-amber-700">Ket Mesin: ${esc(setupObj.setupItem)}</div>
                         ` : ""}
                       </div>
 
@@ -1399,7 +1422,7 @@
 
       const renderColumnGroup = (title, unitList) => `
         <div class="space-y-1.5">
-          <div class="text-[10px] font-black uppercase text-center py-1 rounded-lg bg-slate-900 text-white">${esc(title)}</div>
+          <div class="text-[10px] font-black uppercase text-center py-1 rounded-lg bg-[#0095f6] text-white">${esc(title)}</div>
           <div class="space-y-1.5">
             ${unitList.map(renderMiniCard).join("")}
           </div>
@@ -1429,9 +1452,7 @@
     }
 
     function renderJadwal() {
-      const rot = getRotationInfo(state.date);
       const isOperator = state.user && state.user.role === "Operator";
-      const shifts = ["PAGI", "SIANG", "MALAM"];
 
       return `
         <div class="space-y-2.5">
@@ -1447,20 +1468,6 @@
               </button>
             </div>
             <button type="button" onclick="changeDateBy(1)" class="w-8 h-8 rounded-xl ig-btn-secondary font-extrabold text-xs">▶</button>
-          </div>
-
-          <!-- Ringkasan Shift, Grup, & Koordinator -->
-          <div class="grid grid-cols-3 gap-1.5">
-            ${shifts.map(sh => {
-              const grp = rot.getGroupForShift(sh);
-              const coord = rot.getCoordForShift(sh);
-              return `
-                <div class="bg-white px-2 py-1.5 rounded-xl border border-[#dbdbdb]/80 text-center">
-                  <div class="text-[10px] font-black text-slate-900">${sh} • <span class="text-[#0095f6]">${esc(grp)}</span></div>
-                  <div class="text-[9.5px] font-semibold text-slate-500 truncate">Koord: <b>${esc(coord)}</b></div>
-                </div>
-              `;
-            }).join("")}
           </div>
 
           ${isOperator ? renderOperatorDashboard() : renderMatrixSchedule()}
@@ -1572,7 +1579,7 @@
                     <div class="p-3 flex items-start justify-between gap-2 text-xs">
                       <div class="space-y-0.5 min-w-0">
                         <div class="flex items-center gap-1.5 flex-wrap">
-                          <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9.5px] font-black">${esc(l.division)}</span>
+                          <span class="px-1.5 py-0.5 rounded bg-[#0095f6] text-white text-[9.5px] font-black">${esc(l.division)}</span>
                           <span class="px-1.5 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[9.5px] font-extrabold">${esc(l.shift)}</span>
                           <span class="font-extrabold text-slate-800">${esc(l.unitName || l.unitId)}</span>
                         </div>
@@ -1675,13 +1682,13 @@
           key: "ADMIN",
           label: "Admin",
           sub: "Manajemen Sistem",
-          badgeCls: "bg-slate-900 text-white",
+          badgeCls: "bg-[#0095f6] text-white",
           list: filteredOps.filter(o => o.role === "Admin").sort(sortByRoleAndName)
         }
       ];
 
       const getRoleBadgeStyle = (role) => {
-        if (role === "Admin") return "bg-slate-900 text-white";
+        if (role === "Admin") return "bg-[#0095f6] text-white";
         if (role === "Koordinator") return "bg-sky-100 text-[#0095f6]";
         if (role === "QC") return "bg-emerald-100 text-emerald-700";
         if (role === "Setter") return "bg-purple-100 text-purple-700";
@@ -1745,15 +1752,15 @@
               const isOpen = activeSecKey === sec.key;
               return `
                 <button type="button" onclick="toggleGroupDropdown('${sec.key}')"
-                  class="py-2.5 px-1 flex flex-col items-center justify-center gap-0.5 text-center transition ${isOpen ? 'bg-slate-900 text-white' : 'bg-white text-slate-800 hover:bg-slate-50'}">
+                  class="py-2.5 px-1 flex flex-col items-center justify-center gap-0.5 text-center transition ${isOpen ? 'bg-[#0095f6] text-white' : 'bg-white text-slate-800 hover:bg-slate-50'}">
                   <div class="flex items-center justify-center gap-1">
                     <span class="text-[11px] font-extrabold tracking-tight">${esc(sec.label)}</span>
-                    <svg class="w-3 h-3 transition-transform duration-200 ${isOpen ? 'rotate-180 text-sky-400' : 'text-slate-400'}"
+                    <svg class="w-3 h-3 transition-transform duration-200 ${isOpen ? 'rotate-180 text-white' : 'text-slate-400'}"
                       fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
                     </svg>
                   </div>
-                  <span class="text-[9.5px] font-bold ${isOpen ? 'text-slate-300' : 'text-slate-400'}">${sec.list.length} org</span>
+                  <span class="text-[9.5px] font-bold ${isOpen ? 'text-white/90' : 'text-slate-400'}">${sec.list.length} org</span>
                 </button>
               `;
             }).join("")}
@@ -1798,11 +1805,11 @@
         <div class="space-y-3">
           <div class="grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#dbdbdb]/80">
             <button type="button" onclick="setFilter('masterSubTab', 'karyawan')"
-              class="py-2 rounded-xl text-xs font-extrabold transition ${state.masterSubTab === 'karyawan' ? 'bg-slate-900 text-white' : 'text-slate-500'}">
+              class="py-2 rounded-xl text-xs font-extrabold transition ${state.masterSubTab === 'karyawan' ? 'bg-[#0095f6] text-white' : 'text-slate-500'}">
               Data Karyawan (${state.operators.length})
             </button>
             <button type="button" onclick="setFilter('masterSubTab', 'target')"
-              class="py-2 rounded-xl text-xs font-extrabold transition ${state.masterSubTab === 'target' ? 'bg-slate-900 text-white' : 'text-slate-500'}">
+              class="py-2 rounded-xl text-xs font-extrabold transition ${state.masterSubTab === 'target' ? 'bg-[#0095f6] text-white' : 'text-slate-500'}">
               Daftar Target (${state.targets.length})
             </button>
           </div>
@@ -1838,8 +1845,9 @@
                 </div>
                 <div class="grid grid-cols-2 gap-2">
                   <div>
-                    <label class="block text-[11px] font-bold text-slate-600 mb-1">Jabatan</label>
-                    <select id="newOpRole" onchange="setFilter('newOpRole', this.value)"
+                    <label class="block text-[10px] font-bold text-slate-500 mb-1">Jabatan</label>
+                    <select id="newOpRole"
+                      onchange="state.newOpRole = this.value; if (this.value === 'Admin') state.newOpGroup = 'ADMIN'; else if (state.newOpGroup === 'ADMIN') state.newOpGroup = 'GRUP A'; render();"
                       class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
                       <option value="Operator" ${state.newOpRole === "Operator" ? "selected" : ""}>Operator</option>
                       <option value="QC" ${state.newOpRole === "QC" ? "selected" : ""}>QC</option>
@@ -1849,10 +1857,10 @@
                     </select>
                   </div>
                   <div>
-                    <label class="block text-[11px] font-bold text-slate-600 mb-1">Grup</label>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-1">Grup</label>
                     ${state.newOpRole === "Admin" ? `
-                      <div class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-xs font-extrabold text-slate-700">
-                        ADMIN (Bagian Sendiri)
+                      <div class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-xs font-extrabold text-slate-600">
+                        ADMIN
                       </div>
                     ` : `
                       <select id="newOpGroup" onchange="state.newOpGroup = this.value"
@@ -1866,122 +1874,109 @@
                 </div>
                 ${state.newOpRole !== "Operator" ? `
                   <div>
-                    <label class="block text-[11px] font-bold text-[#0095f6] mb-1">PIN Akses (${esc(state.newOpRole)})</label>
-                    <input id="newOpPin" type="text" inputmode="numeric" maxlength="6" value="${esc(state.newOpPin)}"
+                    <label class="block text-[10px] font-bold text-[#0095f6] mb-1">PIN Login (${esc(state.newOpRole)})</label>
+                    <input id="newOpPin" type="text" inputmode="numeric" maxlength="6"
+                      value="${esc(state.newOpPin)}"
                       oninput="state.newOpPin = this.value"
-                      placeholder="Default: ${state.newOpRole === 'Admin' ? '1234' : state.newOpRole === 'QC' ? '2222' : state.newOpRole === 'Setter' ? '4444' : '3333'}"
-                      class="w-full px-3 py-2 rounded-xl border border-sky-200 bg-sky-50/40 text-xs font-black tracking-widest" />
+                      placeholder="Kosongkan untuk PIN default (${state.newOpRole === 'Admin' ? '1234' : state.newOpRole === 'QC' ? '2222' : state.newOpRole === 'Setter' ? '4444' : '3333'})"
+                      class="w-full px-3 py-2 rounded-xl border border-sky-200 bg-sky-50/40 text-xs font-bold" />
                   </div>
                 ` : ""}
                 <button type="submit" class="w-full py-2.5 rounded-xl ig-btn-primary text-xs font-bold">
-                  Tambah Karyawan
+                  + Simpan Karyawan
                 </button>
               </form>
             ` : ""}
 
-            <!-- Baris Horizontal: Grup A | Grup B | Grup C | Admin + Simple Dropdown -->
+            ${state.confirmDeleteOp ? `
+              <div class="bg-rose-50 border border-rose-200 p-3 rounded-2xl flex items-center justify-between gap-2 text-xs">
+                <span class="font-bold text-rose-800">Hapus karyawan <b>${esc(state.confirmDeleteOp)}</b>?</span>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" onclick="cancelDeleteOperator()" class="px-2.5 py-1 rounded-lg bg-white text-slate-600 font-bold">Batal</button>
+                  <button type="button" onclick="confirmDeleteOperatorAction()" class="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold">Hapus</button>
+                </div>
+              </div>
+            ` : ""}
+
             <div id="masterEmployeeGroupsContainer">
               ${renderMasterEmployeeGroupsHtml()}
             </div>
           ` : `
-            <!-- Sub-Tab Daftar Target Produksi (Tampilan 1 Baris Ringkas) -->
             ${isAdmin ? `
               <form onsubmit="addTarget(event)" class="bg-white p-3.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2.5">
-                <div class="text-xs font-extrabold uppercase text-slate-800">Tambah / Perbarui Target Item</div>
-                <div class="grid grid-cols-2 gap-2">
-                  <select id="newTgtDiv" class="px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                <div class="text-xs font-extrabold uppercase text-slate-800">Tambah / Ubah Target Produksi</div>
+                <div class="grid grid-cols-3 gap-2">
+                  <select id="newTgtDiv" class="px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
                     <option value="Sablon">Sablon</option>
                     <option value="Cat Semprot">Cat Semprot</option>
                     <option value="ROTARI">ROTARI</option>
                   </select>
+                  <input id="newTgtItem" type="text" required placeholder="Nama Item"
+                    class="px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold uppercase" />
                   <input id="newTgtQty" type="number" required min="1" placeholder="Target (pcs)"
                     class="px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold" />
                 </div>
-                <div class="flex gap-2">
-                  <input id="newTgtItem" type="text" required placeholder="Nama Item / Produk..."
-                    class="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold uppercase" />
-                  <button type="submit" class="px-4 py-2 rounded-xl ig-btn-primary text-xs font-bold shrink-0">
-                    Simpan
-                  </button>
-                </div>
+                <button type="submit" class="w-full py-2.5 rounded-xl ig-btn-primary text-xs font-bold">
+                  + Simpan Target
+                </button>
               </form>
             ` : ""}
 
             <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
-              <div class="bg-[#fafafa] px-3.5 py-2 border-b border-slate-100 flex items-center justify-between">
-                <span class="text-xs font-extrabold uppercase text-slate-700">Standar Target per Shift</span>
-                <span class="text-[11px] font-bold text-[#0095f6]">${state.targets.length} Item</span>
+              <div class="px-3.5 py-2 bg-[#fafafa] border-b border-slate-100 text-xs font-extrabold uppercase text-slate-700">
+                Daftar Standar Target per Shift
               </div>
-
               ${state.targets.length === 0 ? `
-                <div class="p-6 text-center space-y-1">
-                  <div class="text-xs font-bold text-slate-600">Belum ada daftar target tersimpan</div>
-                  <p class="text-[11px] text-slate-400">Admin dapat menambahkan standar target pcs/shift untuk setiap item di atas.</p>
-                </div>
+                <div class="p-6 text-center text-xs text-slate-400">Belum ada data target terdaftar.</div>
               ` : `
                 <div class="divide-y divide-slate-100">
-                  ${state.targets
-                    .slice()
-                    .sort((a, b) => (a.division || "").localeCompare(b.division || "") || (a.item || "").localeCompare(b.item || ""))
-                    .map(t => `
-                      <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-slate-50/80">
-                        <div class="flex items-center gap-1.5 min-w-0 flex-1">
-                          <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[9.5px] font-bold shrink-0">${esc(t.division)}</span>
-                          <span class="font-extrabold text-slate-900 uppercase truncate">${esc(t.item)}</span>
-                        </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
-                          <span class="text-[11px] font-black text-[#0095f6] bg-sky-50 px-2 py-0.5 rounded-full">
-                            ${Number(t.qty || 0).toLocaleString("id-ID")} pcs
-                          </span>
-                          ${isAdmin ? `
-                            <button type="button" onclick="deleteTarget('${esc(t.id)}')" class="px-1.5 py-0.5 rounded bg-rose-50 text-[10.5px] font-bold text-rose-500">✕</button>
-                          ` : ""}
-                        </div>
+                  ${state.targets.map(t => `
+                    <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                      <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                        <span class="px-1.5 py-0.5 rounded bg-[#0095f6] text-white text-[9px] font-black shrink-0">${esc(t.division)}</span>
+                        <span class="font-extrabold text-slate-900 uppercase truncate">${esc(t.item)}</span>
                       </div>
-                    `).join("")}
+                      <div class="flex items-center gap-2 shrink-0">
+                        <span class="font-black text-[#0095f6]">${Number(t.qty || 0).toLocaleString("id-ID")} pcs</span>
+                        ${isAdmin ? `
+                          <button type="button" onclick="deleteTarget('${esc(t.id)}')"
+                            class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-bold">
+                            ✕
+                          </button>
+                        ` : ""}
+                      </div>
+                    </div>
+                  `).join("")}
                 </div>
               `}
             </div>
           `}
-
-          ${state.confirmDeleteOp ? `
-            <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-              <div class="bg-white w-full max-w-xs rounded-3xl p-5 space-y-3.5 text-center shadow-2xl">
-                <h3 class="font-extrabold text-sm text-slate-900">Hapus Data Karyawan?</h3>
-                <p class="text-xs text-slate-500">ID <b>${esc(state.confirmDeleteOp)}</b> akan dihapus dari daftar karyawan.</p>
-                <div class="grid grid-cols-2 gap-2">
-                  <button type="button" onclick="cancelDeleteOperator()" class="py-2 rounded-xl ig-btn-secondary text-xs font-bold">Batal</button>
-                  <button type="button" onclick="confirmDeleteOperatorAction()" class="py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">Hapus</button>
-                </div>
-              </div>
-            </div>
-          ` : ""}
         </div>
       `;
     }
 
-    // --- HALAMAN MASUK (LOGIN DENGAN VERIFIKASI PIN SEAMLESS TANPA TUTUP KEYBOARD) ---
+    // --- HALAMAN LOGIN ---
     function renderLogin() {
       const pending = state.pendingAuthUser;
       return `
-        <div class="min-h-screen bg-[#fafafa] flex flex-col items-center justify-start sm:justify-center pt-10 pb-8 px-4">
-          <div class="w-full max-w-sm bg-white rounded-3xl border border-[#dbdbdb]/90 p-6 space-y-4 shadow-xs">
-            <div class="text-center space-y-1">
-              <div class="w-14 h-14 rounded-full ig-story-ring p-[2.5px] mx-auto">
+        <div class="min-h-screen flex flex-col items-center justify-center p-4 bg-[#fafafa]">
+          <div class="w-full max-w-sm bg-white rounded-3xl border border-[#dbdbdb] p-6 space-y-5 shadow-xs">
+            <div class="text-center space-y-1.5">
+              <div class="w-16 h-16 rounded-full ig-story-ring p-[2.5px] mx-auto">
                 <div class="w-full h-full rounded-full bg-white p-[2px]">
-                  <div class="w-full h-full rounded-full bg-slate-900 text-white flex items-center justify-center font-black text-lg tracking-tight">
+                  <div class="w-full h-full rounded-full bg-slate-900 text-white flex items-center justify-center font-black text-xl">
                     PR
                   </div>
                 </div>
               </div>
               <div class="flex items-center justify-center gap-1 pt-1">
-                <h1 class="font-black text-lg tracking-tight text-slate-900">printing.grobogan</h1>
+                <h1 class="text-lg font-black tracking-tight text-slate-900">printing.grobogan</h1>
                 <svg class="w-4 h-4 text-[#0095f6]" fill="currentColor" viewBox="0 0 24 24">
                   <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm-1.9 14.7L6 12.6l1.5-1.5 2.6 2.6 6.4-6.4 1.5 1.5-7.9 7.9z"/>
                 </svg>
               </div>
-              <p class="text-xs text-slate-500">Sistem Jadwal & Hasil Produksi Printing</p>
-              <div id="liveClockLogin" class="text-[11px] font-semibold text-[#0095f6]">${formatLiveDateTime()}</div>
+              <p class="text-xs text-slate-500">Sistem Jadwal & Laporan Produksi</p>
+              <div id="liveClockLogin" class="text-[11px] font-semibold text-slate-400">${formatLiveDateTime()}</div>
             </div>
 
             <form onsubmit="submitLogin(event)" class="space-y-3">
@@ -1989,43 +1984,39 @@
                 <label class="block text-xs font-bold text-slate-600 mb-1">Nama atau ID Karyawan</label>
                 <input id="loginSearchInput" type="text" value="${esc(state.loginSearch)}"
                   oninput="handleLoginInput(this.value)"
-                  enterkeyhint="next"
-                  placeholder="Ketik Nama atau ID Karyawan..."
                   autocomplete="off"
-                  class="w-full px-3.5 py-2.5 rounded-xl border border-[#dbdbdb] bg-[#fafafa] text-sm font-semibold text-slate-900 focus:bg-white focus:outline-none focus:border-[#0095f6]" />
+                  placeholder="Ketik Nama atau ID (misal: ADM-001)"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-sm font-bold focus:bg-white focus:outline-none focus:border-[#0095f6]" />
               </div>
 
-              <div id="loginPinSection" class="${pending ? '' : 'hidden'} space-y-2.5 pt-1 border-t border-slate-100">
-                <div class="px-3 py-2 rounded-2xl bg-sky-50/80 border border-sky-200 flex items-center justify-between gap-2">
-                  <div class="min-w-0">
-                    <div id="pendingUserName" class="text-xs font-extrabold text-slate-900 truncate">${pending ? esc(pending.name) : ''}</div>
-                    <div id="pendingUserMeta" class="text-[10.5px] font-bold text-[#0095f6]">${pending ? `${esc(pending.role)} • ${esc(pending.id)}` : ''}</div>
+              <div id="loginPinSection" class="${pending ? '' : 'hidden'} p-3 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-2">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <div id="pendingUserName" class="text-xs font-extrabold text-slate-900">${pending ? esc(pending.name) : ""}</div>
+                    <div id="pendingUserMeta" class="text-[10.5px] font-semibold text-[#0095f6]">${pending ? `${esc(pending.role)} • ${esc(pending.id)}` : ""}</div>
                   </div>
                   <button type="button" onclick="cancelPendingAuth()"
-                    class="px-2 py-1 rounded-lg bg-white border border-sky-200 text-[10px] font-bold text-slate-600 shrink-0">
+                    class="text-[10.5px] font-bold text-slate-500 hover:text-slate-800 px-2 py-1 rounded-lg bg-white border border-slate-200">
                     Ganti
                   </button>
                 </div>
-
                 <div>
-                  <label id="pendingPinLabel" class="block text-xs font-bold text-slate-600 mb-1">
-                    ${pending ? `Masukkan PIN Akses (${esc(pending.role)})` : 'Masukkan PIN Akses'}
+                  <label id="pendingPinLabel" class="block text-[11px] font-bold text-slate-700 mb-1">
+                    ${pending ? `Masukkan PIN Akses (${esc(pending.role)})` : "Masukkan PIN Akses"}
                   </label>
-                  <input id="loginPinInput" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6"
+                  <input id="loginPinInput" type="password" inputmode="numeric" maxlength="6"
                     value="${esc(state.loginPin)}"
                     oninput="handleLoginPinInput(this.value)"
-                    enterkeyhint="go"
                     placeholder="••••"
-                    autocomplete="one-time-code"
-                    class="w-full px-3.5 py-2.5 rounded-xl border border-[#0095f6] bg-sky-50/30 text-center text-base font-black tracking-[0.35em] text-slate-900 focus:bg-white focus:outline-none" />
+                    class="w-full px-3.5 py-2 rounded-xl border border-sky-300 bg-white text-center text-base font-black tracking-[0.35em] focus:outline-none focus:border-[#0095f6]" />
                 </div>
               </div>
 
-              <div id="loginErrorBox" class="${state.loginError ? '' : 'hidden'} text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 text-center">
+              <div id="loginErrorBox" class="${state.loginError ? '' : 'hidden'} p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-600 text-center">
                 ${esc(state.loginError)}
               </div>
 
-              <button id="loginSubmitBtn" type="submit" class="w-full py-3 rounded-xl ig-btn-primary text-sm font-bold shadow-xs">
+              <button id="loginSubmitBtn" type="submit" class="w-full py-3 rounded-xl ig-btn-primary text-sm font-bold">
                 ${pending ? "Verifikasi PIN & Masuk" : "Masuk"}
               </button>
             </form>
@@ -2034,35 +2025,33 @@
       `;
     }
 
-    // --- SEMUA MODAL (SEL JADWAL, KETERANGAN MESIN, KOSONGKAN JADWAL, EDIT KARYAWAN, INPUT HASIL) ---
+    // --- MODAL EDIT JADWAL SEL MESIN ---
     function renderCellModal() {
       if (!state.cellModal) return "";
       const m = state.cellModal;
-      const prevSrc = getPreviousShiftSource(m.date, m.division, m.shift, m.unitId);
       const availableOps = getEligibleOperatorsForShift(m.date, m.shift, false, m.operatorId);
       const totalGroupOps = getEligibleOperatorsForShift(m.date, m.shift, true).length;
       const divTargets = state.targets.filter(t => t.division === m.division);
+      const prevSrc = getPreviousShiftSource(m.date, m.division, m.shift, m.unitId);
 
       return `
         <div class="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-3 pt-6 overflow-y-auto">
           <form onsubmit="saveCellSchedule(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl">
-            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div>
                 <div class="text-xs font-bold text-[#0095f6]">${esc(m.division)} • ${esc(m.shift)} (${esc(m.group)})</div>
                 <h3 class="font-extrabold text-base text-slate-900">${esc(m.unitName)}</h3>
               </div>
-              <button type="button" onclick="closeCellModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold flex items-center justify-center">✕</button>
+              <button type="button" onclick="closeCellModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
             </div>
 
-            ${prevSrc ? `
-              <button type="button" onclick="copyPreviousColumnCell()"
-                class="w-full py-2 px-3 rounded-xl bg-sky-50 border border-sky-200 text-[#0095f6] text-xs font-extrabold flex items-center justify-center gap-1.5">
-                <span>= Salin Kolom Sebelumnya (${esc(prevSrc.label)})</span>
-              </button>
-            ` : ""}
+            <button type="button" onclick="copyPreviousColumnCell()"
+              class="w-full py-2 px-3 rounded-xl bg-sky-50 border border-sky-200 text-[#0095f6] text-xs font-extrabold hover:bg-sky-100/70 transition">
+              = Salin Kolom Sebelumnya (${esc(prevSrc.label)})
+            </button>
 
             <div>
-              <label class="block text-xs font-bold text-slate-600 mb-1">Nama Item / Produk</label>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Isi Item / Produk</label>
               <input type="text" list="targetItemsDatalist" value="${esc(m.item)}"
                 oninput="state.cellModal.item = this.value"
                 placeholder="Ketik nama item..."
@@ -2073,7 +2062,7 @@
             </div>
 
             <div>
-              <label class="block text-xs font-bold text-slate-600 mb-1">Tag / Instruksi Cepat</label>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Tag / Instruksi</label>
               <div class="flex flex-wrap gap-1.5">
                 ${["MAIN", "WAJIB MAIN", "MAIN habiskan sisa", "SETUP"].map(tag => {
                   const active = m.instruction === tag;
@@ -2090,7 +2079,7 @@
 
             <div>
               <div class="flex items-center justify-between mb-1">
-                <label class="text-xs font-bold text-slate-600">Operator (${esc(m.group)})</label>
+                <label class="text-xs font-bold text-slate-600">Pilih Operator (${esc(m.group)})</label>
                 <span class="text-[10px] font-bold text-[#0095f6]">Sisa ${availableOps.length}/${totalGroupOps}</span>
               </div>
               <select onchange="state.cellModal.operatorId = this.value"
@@ -2105,13 +2094,31 @@
             </div>
 
             <div>
-              <label class="block text-xs font-bold text-slate-600 mb-1">Status Mesin</label>
-              <select onchange="state.cellModal.status = this.value; if (this.value === 'Setup' && !state.cellModal.instruction) state.cellModal.instruction = 'SETUP'; render();"
-                class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-sm font-bold">
-                <option value="Running" ${m.status === "Running" ? "selected" : ""}>Running (Jalan)</option>
-                <option value="Setup" ${m.status === "Setup" ? "selected" : ""}>Setup</option>
-                <option value="OFF" ${m.status === "OFF" ? "selected" : ""}>OFF / Libur</option>
-              </select>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Status</label>
+              <div class="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#efefef]">
+                ${[
+                  { val: "Running", label: "Running", activeCls: "bg-emerald-600 text-white shadow-xs" },
+                  { val: "Setup", label: "Setup", activeCls: "bg-purple-600 text-white shadow-xs" },
+                  { val: "OFF", label: "OFF", activeCls: "bg-slate-800 text-white shadow-xs" }
+                ].map(st => {
+                  const isActive = (m.status || "Running") === st.val;
+                  return `
+                    <button type="button" onclick="setCellStatusSwitch('${st.val}')"
+                      class="py-2 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${isActive ? st.activeCls : 'text-slate-600 hover:bg-white/60'}">
+                      <span class="w-2 h-2 rounded-full ${isActive ? 'bg-white' : 'bg-slate-400'}"></span>
+                      <span>${st.label}</span>
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Keterangan (Opsional)</label>
+              <input type="text" value="${esc(m.note)}"
+                oninput="state.cellModal.note = this.value"
+                placeholder="Ketik keterangan jadwal shift ini..."
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-semibold" />
             </div>
 
             <div class="grid grid-cols-3 gap-2 pt-1">
@@ -2575,6 +2582,7 @@
     window.closeCellModal = closeCellModal;
     window.copyPreviousColumnCell = copyPreviousColumnCell;
     window.applyQuickTag = applyQuickTag;
+    window.setCellStatusSwitch = setCellStatusSwitch;
     window.saveCellSchedule = saveCellSchedule;
     window.clearCellSchedule = clearCellSchedule;
     window.openSetupModal = openSetupModal;
