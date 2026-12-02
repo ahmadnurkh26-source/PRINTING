@@ -156,17 +156,19 @@
     ];
 
     const DEFAULT_SEED_OPERATORS = [
-      { id: "ADM-001", name: "Ahmad (PJ)", nickname: "Ahmad", role: "Admin", group: "GRUP A" },
-      { id: "QC-001", name: "QC Printing", nickname: "QC", role: "QC", group: "GRUP A" },
-      { id: "KRD-A01", name: "ADITYA", nickname: "Aditya", role: "Koordinator", group: "GRUP A" },
-      { id: "KRD-B01", name: "KHOIRUL", nickname: "Khoirul", role: "Koordinator", group: "GRUP B" },
-      { id: "KRD-C01", name: "MUKTI", nickname: "Mukti", role: "Koordinator", group: "GRUP C" }
+      { id: "ADM-001", name: "Ahmad (PJ)", nickname: "Ahmad", role: "Admin", group: "GRUP A", pin: "1234" },
+      { id: "QC-001", name: "QC Printing", nickname: "QC", role: "QC", group: "GRUP A", pin: "2222" },
+      { id: "KRD-A01", name: "ADITYA", nickname: "Aditya", role: "Koordinator", group: "GRUP A", pin: "3333" },
+      { id: "KRD-B01", name: "KHOIRUL", nickname: "Khoirul", role: "Koordinator", group: "GRUP B", pin: "3333" },
+      { id: "KRD-C01", name: "MUKTI", nickname: "Mukti", role: "Koordinator", group: "GRUP C", pin: "3333" }
     ];
 
     // --- STATE APLIKASI ---
     const state = {
       user: loadSavedSession(),
       loginSearch: "",
+      pendingAuthUser: null,
+      loginPin: "",
       loginError: "",
       activeTab: "jadwal",
       division: "Sablon",
@@ -182,6 +184,7 @@
       opSearch: "",
       collapsedGroups: {},
       showAddOpForm: false,
+      newOpRole: "Operator",
       operators: [...DEFAULT_SEED_OPERATORS],
       targets: [],
       schedules: {},
@@ -299,6 +302,14 @@
 
     function canEditScheduleRole(role) {
       return role === "Admin" || role === "QC" || role === "Koordinator";
+    }
+
+    function getRequiredPinForUser(u) {
+      if (!u || u.role === "Operator") return "";
+      if (u.pin && String(u.pin).trim()) return String(u.pin).trim();
+      if (u.role === "Admin") return "1234";
+      if (u.role === "QC") return "2222";
+      return "3333";
     }
 
     function getMatrixUnits() {
@@ -460,8 +471,65 @@
       }
     };
 
+    window.handleLoginPinInput = (val) => {
+      state.loginPin = val;
+      if (state.loginError) {
+        state.loginError = "";
+        const errBox = document.getElementById("loginErrorBox");
+        if (errBox) {
+          errBox.textContent = "";
+          errBox.classList.add("hidden");
+        }
+      }
+    };
+
+    window.cancelPendingAuth = () => {
+      state.pendingAuthUser = null;
+      state.loginPin = "";
+      state.loginError = "";
+      render();
+      const inp = document.getElementById("loginSearchInput");
+      if (inp) inp.focus();
+    };
+
     window.submitLogin = (e) => {
       if (e) e.preventDefault();
+
+      // Tahap 2: Verifikasi PIN khusus Admin / QC / Koordinator
+      if (state.pendingAuthUser) {
+        const targetUser = state.pendingAuthUser;
+        const enteredPin = (document.getElementById("loginPinInput")?.value ?? state.loginPin ?? "").trim();
+        const expectedPin = getRequiredPinForUser(targetUser);
+
+        if (!enteredPin) {
+          state.loginError = `Masukkan PIN akses untuk akun ${targetUser.role}.`;
+          render();
+          const pinEl = document.getElementById("loginPinInput");
+          if (pinEl) pinEl.focus();
+          return;
+        }
+
+        if (enteredPin !== expectedPin) {
+          state.loginError = "PIN akses salah. Silakan periksa kembali.";
+          state.loginPin = "";
+          render();
+          const pinEl = document.getElementById("loginPinInput");
+          if (pinEl) pinEl.focus();
+          return;
+        }
+
+        state.user = targetUser;
+        state.pendingAuthUser = null;
+        state.loginPin = "";
+        state.loginError = "";
+        state.activeTab = "jadwal";
+        saveSession(targetUser);
+        render();
+        showToast(`Selamat datang, ${targetUser.name}`);
+        return;
+      }
+
+      // Tahap 1: Pencarian Nama / Panggilan / ID
       const q = (state.loginSearch || "").trim().toLowerCase();
       if (!q) {
         state.loginError = "Masukkan Nama Lengkap, Nama Panggilan, atau ID Anda.";
@@ -484,6 +552,17 @@
         return;
       }
 
+      // Wajib verifikasi PIN sebelum masuk jika jabatan Admin, QC, atau Koordinator
+      if (found.role !== "Operator") {
+        state.pendingAuthUser = found;
+        state.loginPin = "";
+        state.loginError = "";
+        render();
+        const pinEl = document.getElementById("loginPinInput");
+        if (pinEl) pinEl.focus();
+        return;
+      }
+
       state.user = found;
       state.loginError = "";
       state.activeTab = "jadwal";
@@ -495,6 +574,8 @@
     window.logout = () => {
       state.user = null;
       state.loginSearch = "";
+      state.pendingAuthUser = null;
+      state.loginPin = "";
       state.loginError = "";
       saveSession(null);
       render();
@@ -828,15 +909,19 @@
       const nickname = (document.getElementById("newOpNickname")?.value || "").trim();
       const group = document.getElementById("newOpGroup")?.value || "GRUP A";
       const role = document.getElementById("newOpRole")?.value || "Operator";
+      const rawPin = (document.getElementById("newOpPin")?.value || "").trim();
 
       if (!id || !name) return;
 
-      const opObj = { id, name, nickname, group, role };
+      const defaultPin = role === "Admin" ? "1234" : role === "QC" ? "2222" : role === "Koordinator" ? "3333" : "";
+      const pin = role === "Operator" ? "" : (rawPin || defaultPin);
+      const opObj = { id, name, nickname, group, role, pin };
       const idx = state.operators.findIndex(o => o.id === id);
       if (idx >= 0) state.operators[idx] = opObj;
       else state.operators.push(opObj);
 
       state.showAddOpForm = false;
+      state.newOpRole = "Operator";
       render();
       showToast(`Karyawan ${name} (${id}) disimpan.`);
 
@@ -857,7 +942,8 @@
         name: op.name || "",
         nickname: op.nickname || "",
         group: op.group || "GRUP A",
-        role: op.role || "Operator"
+        role: op.role || "Operator",
+        pin: getRequiredPinForUser(op)
       };
       render();
     };
@@ -876,9 +962,12 @@
       const nickname = (document.getElementById("editOpNickInput")?.value || "").trim();
       const group = document.getElementById("editOpGroupInput")?.value || m.group;
       const role = m.id === "ADM-001" ? "Admin" : (document.getElementById("editOpRoleInput")?.value || m.role);
+      const rawPin = (document.getElementById("editOpPinInput")?.value || m.pin || "").trim();
 
       if (!name) return;
-      const updated = { id: m.id, name, nickname, group, role };
+      const defaultPin = role === "Admin" ? "1234" : role === "QC" ? "2222" : role === "Koordinator" ? "3333" : "";
+      const pin = role === "Operator" ? "" : (rawPin || defaultPin);
+      const updated = { id: m.id, name, nickname, group, role, pin };
       const idx = state.operators.findIndex(o => o.id === m.id);
       if (idx >= 0) state.operators[idx] = updated;
 
@@ -1528,7 +1617,9 @@
               </div>
               <div>
                 <label class="block text-xs font-bold text-slate-700 mb-1">Jabatan</label>
-                <select id="editOpRoleInput" ${isCoreAdmin ? "disabled" : ""} class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                <select id="editOpRoleInput" ${isCoreAdmin ? "disabled" : ""}
+                  onchange="state.editOpModal.role = this.value; if (!state.editOpModal.pin && this.value !== 'Operator') { state.editOpModal.pin = this.value === 'Admin' ? '1234' : this.value === 'QC' ? '2222' : '3333'; } render();"
+                  class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
                   <option value="Operator" ${m.role === "Operator" ? "selected" : ""}>Operator</option>
                   <option value="QC" ${m.role === "QC" ? "selected" : ""}>QC</option>
                   <option value="Koordinator" ${m.role === "Koordinator" ? "selected" : ""}>Koordinator</option>
@@ -1536,6 +1627,16 @@
                 </select>
               </div>
             </div>
+
+            ${m.role !== "Operator" ? `
+              <div>
+                <label class="block text-xs font-bold text-[#0095f6] mb-1">PIN Akses Login (${esc(m.role)})</label>
+                <input id="editOpPinInput" type="text" inputmode="numeric" maxlength="6" required value="${esc(m.pin || getRequiredPinForUser(m))}"
+                  oninput="state.editOpModal.pin = this.value"
+                  placeholder="Contoh: 1234"
+                  class="w-full px-3.5 py-2 rounded-xl border border-sky-200 bg-sky-50/40 text-sm font-extrabold tracking-widest text-slate-900 focus:bg-white focus:outline-none focus:border-[#0095f6]" />
+              </div>
+            ` : ""}
 
             <div class="grid grid-cols-2 gap-2 pt-1">
               <button type="button" onclick="closeEditOpModal()" class="py-2.5 rounded-xl ig-btn-secondary font-bold text-xs">
@@ -1750,13 +1851,14 @@
     // --- HALAMAN LOGIN (FRIENDLY IG LOGIN CARD) ---
     function renderLogin() {
       const rot = getRotationInfo(getLocalTodayStr());
+      const pending = state.pendingAuthUser;
       return `
         <div class="min-h-screen flex flex-col justify-center px-4 py-8 bg-[#fafafa]">
           <form onsubmit="submitLogin(event)" class="max-w-sm w-full mx-auto bg-white border border-[#dbdbdb] rounded-3xl p-6 space-y-5">
             <div class="text-center space-y-2 pt-1">
               <div class="w-16 h-16 rounded-full ig-story-ring p-[3px] mx-auto">
                 <div class="w-full h-full rounded-full bg-white flex items-center justify-center font-black text-2xl text-slate-900">
-                  P
+                  ${pending ? getInitials(pending.name) : "P"}
                 </div>
               </div>
               <div>
@@ -1768,19 +1870,53 @@
               </div>
             </div>
 
-            <div class="space-y-2">
-              <input id="loginSearchInput" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
-                value="${esc(state.loginSearch)}" oninput="handleLoginInput(this.value)"
-                placeholder="Nama lengkap, panggilan, atau ID..."
-                class="w-full px-3.5 py-3 rounded-xl bg-[#fafafa] border border-[#dbdbdb] text-slate-900 text-sm focus:outline-none focus:bg-white focus:border-slate-400 transition" />
-              <div id="loginErrorBox" class="${state.loginError ? '' : 'hidden'} text-xs font-semibold text-rose-500 px-1">
-                ${esc(state.loginError)}
+            ${pending ? `
+              <div class="space-y-3">
+                <div class="bg-[#fafafa] border border-[#dbdbdb] rounded-2xl p-3 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="text-xs font-extrabold text-slate-900 truncate">${esc(pending.name)}</span>
+                      <span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-[#0095f6] shrink-0">${esc(pending.role)}</span>
+                    </div>
+                    <div class="text-[11px] text-slate-500 font-mono">${esc(pending.id)} • ${esc(pending.group)}</div>
+                  </div>
+                  <button type="button" onclick="cancelPendingAuth()"
+                    class="text-[11px] font-bold text-[#0095f6] px-2.5 py-1 rounded-lg bg-sky-50 shrink-0">
+                    Ganti
+                  </button>
+                </div>
+
+                <div>
+                  <input id="loginPinInput" type="password" inputmode="numeric" maxlength="6" autocomplete="off"
+                    value="${esc(state.loginPin)}" oninput="handleLoginPinInput(this.value)"
+                    placeholder="Masukkan PIN Akses ${esc(pending.role)}..."
+                    class="w-full px-3.5 py-3 rounded-xl bg-[#fafafa] border border-sky-300 text-slate-900 text-sm font-bold tracking-widest text-center focus:outline-none focus:bg-white focus:border-[#0095f6] transition" />
+                </div>
+
+                <div id="loginErrorBox" class="${state.loginError ? '' : 'hidden'} text-xs font-semibold text-rose-500 px-1 text-center">
+                  ${esc(state.loginError)}
+                </div>
+
+                <button type="submit"
+                  class="w-full py-3 rounded-xl ig-btn-primary active:scale-[0.99] font-bold text-sm transition">
+                  Verifikasi & Masuk
+                </button>
               </div>
-              <button type="submit"
-                class="w-full py-3 rounded-xl ig-btn-primary active:scale-[0.99] font-bold text-sm transition">
-                Masuk
-              </button>
-            </div>
+            ` : `
+              <div class="space-y-2">
+                <input id="loginSearchInput" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                  value="${esc(state.loginSearch)}" oninput="handleLoginInput(this.value)"
+                  placeholder="Nama lengkap, panggilan, atau ID..."
+                  class="w-full px-3.5 py-3 rounded-xl bg-[#fafafa] border border-[#dbdbdb] text-slate-900 text-sm focus:outline-none focus:bg-white focus:border-slate-400 transition" />
+                <div id="loginErrorBox" class="${state.loginError ? '' : 'hidden'} text-xs font-semibold text-rose-500 px-1">
+                  ${esc(state.loginError)}
+                </div>
+                <button type="submit"
+                  class="w-full py-3 rounded-xl ig-btn-primary active:scale-[0.99] font-bold text-sm transition">
+                  Masuk
+                </button>
+              </div>
+            `}
 
             <div class="pt-3 border-t border-slate-100">
               <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 text-center mb-2">Rotasi Shift Minggu Ini</div>
@@ -2056,17 +2192,12 @@
                 <form onsubmit="addOperator(event)" class="pt-2 border-t border-slate-100 space-y-2">
                   <div class="grid grid-cols-3 gap-1.5">
                     <input id="newOpId" required placeholder="NIK / ID"
-                      class="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-[#fafafa] focus:bg-white focus:outline-none focus:border-[#0095f6]" />
-                    <select id="newOpGroup" class="px-2 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-[#fafafa]">
-                      <option value="GRUP A" ${activeGroupTab === 'GRUP A' ? 'selected' : ''}>GRUP A</option>
-                      <option value="GRUP B" ${activeGroupTab === 'GRUP B' ? 'selected' : ''}>GRUP B</option>
-                      <option value="GRUP C" ${activeGroupTab === 'GRUP C' ? 'selected' : ''}>GRUP C</option>
-                    </select>
-                    <select id="newOpRole" class="px-2 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-[#fafafa]">
-                      <option value="Operator">Operator</option>
-                      <option value="QC">QC</option>
-                      <option value="Koordinator">Koord</option>
-                      <option value="Admin">Admin</option>
+                    <select id="newOpRole" onchange="state.newOpRole = this.value; render();"
+                      class="px-2 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-[#fafafa]">
+                      <option value="Operator" ${state.newOpRole === 'Operator' ? 'selected' : ''}>Operator</option>
+                      <option value="QC" ${state.newOpRole === 'QC' ? 'selected' : ''}>QC</option>
+                      <option value="Koordinator" ${state.newOpRole === 'Koordinator' ? 'selected' : ''}>Koord</option>
+                      <option value="Admin" ${state.newOpRole === 'Admin' ? 'selected' : ''}>Admin</option>
                     </select>
                   </div>
                   <div class="grid grid-cols-2 gap-1.5">
@@ -2075,6 +2206,11 @@
                     <input id="newOpNickname" placeholder="Panggilan (cth: Dian A)"
                       class="px-2.5 py-1.5 rounded-xl border border-sky-200 text-xs font-semibold bg-sky-50/40 focus:bg-white focus:outline-none focus:border-[#0095f6]" />
                   </div>
+                  ${state.newOpRole !== "Operator" ? `
+                    <input id="newOpPin" type="text" inputmode="numeric" maxlength="6"
+                      placeholder="PIN Akses ${esc(state.newOpRole)} (kosongkan = default ${state.newOpRole === 'Admin' ? '1234' : state.newOpRole === 'QC' ? '2222' : '3333'})"
+                      class="w-full px-2.5 py-1.5 rounded-xl border border-sky-200 text-xs font-bold bg-sky-50/40 focus:bg-white focus:outline-none focus:border-[#0095f6]" />
+                  ` : ""}
                   <button type="submit" class="w-full py-2.5 rounded-xl ig-btn-primary text-xs font-bold">
                     Simpan Karyawan
                   </button>
