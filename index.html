@@ -98,6 +98,23 @@
 
     const ASSEMBLY_DIVISIONS = ["ALI", "KK", "ST", "OK", "CL"];
 
+    function getAssemblyDivBadge(code, size = "xs") {
+      const c = String(code || "").trim().toUpperCase();
+      if (!c) return "";
+      const map = {
+        ALI: "bg-blue-100 text-blue-800 border-blue-200",
+        KK: "bg-emerald-100 text-emerald-800 border-emerald-200",
+        ST: "bg-amber-100 text-amber-800 border-amber-200",
+        OK: "bg-purple-100 text-purple-800 border-purple-200",
+        CL: "bg-rose-100 text-rose-800 border-rose-200"
+      };
+      const cls = map[c] || "bg-slate-100 text-slate-800 border-slate-200";
+      const sizeCls = size === "sm"
+        ? "px-1.5 py-0.5 text-[9.5px]"
+        : "px-1 py-[0.5px] text-[7.5px]";
+      return `<span class="inline-flex items-center rounded border font-black leading-none shrink-0 ${sizeCls} ${cls}">${esc(c)}</span>`;
+    }
+
     const REJECT_TYPE_TAGS = [
       "Misprint / Geser",
       "Tinta Bleber / Kotor",
@@ -239,6 +256,14 @@
         .replace(/'/g, "&#39;");
     }
 
+    function escJsAttr(str) {
+      return String(str ?? "")
+        .replace(/\\/g, "\\\\")
+        .replace(/'/g, "\\'")
+        .replace(/"/g, "&quot;")
+        .replace(/\r?\n/g, " ");
+    }
+
     function getInitials(name) {
       const clean = String(name || "PR").replace(/\([^)]*\)/g, "").trim();
       const parts = clean.split(/\s+/).filter(Boolean);
@@ -273,6 +298,8 @@
       date: getLocalTodayStr(),
       division: "Sablon",
       sablonLineFilter: "Line A",
+      operatorManualDivOverride: false,
+      initialSchedulesLoaded: false,
       rekapSubTab: "operator",
       rekapDivFilter: "ALL",
       rekapShiftFilter: "ALL",
@@ -313,6 +340,21 @@
       } catch (err) {
         console.error("Firestore delete error:", err);
       }
+    }
+
+    // --- HAK AKSES & NAVIGASI ---
+    function canEditSchedule() {
+      return Boolean(state.user && ["Admin", "QC", "Setter", "Koordinator"].includes(state.user.role));
+    }
+
+    function switchTab(tabId) {
+      state.activeTab = tabId;
+      render();
+    }
+
+    function setFilter(key, val) {
+      state[key] = val;
+      render();
     }
 
     // --- LOGIKA ROTASI SHIFT & JADWAL ---
@@ -594,6 +636,51 @@
       }, 30);
     }
 
+    function submitLogin(e) {
+      if (e) e.preventDefault();
+      const matches = state.loginSelectedUser
+        ? [state.loginSelectedUser]
+        : findMatchingUsers(state.loginQuery);
+
+      if (matches.length === 0) {
+        state.loginError = "Nama atau ID karyawan tidak ditemukan.";
+        render();
+        return;
+      }
+
+      const targetUser = matches[0];
+      if (targetUser.role === "Operator") {
+        completeLoginUser(targetUser);
+        return;
+      }
+
+      state.loginSelectedUser = targetUser;
+      const enteredPin = String(state.loginPinInput || "").trim();
+      const requiredPin = getRequiredPinForUser(targetUser);
+
+      if (!enteredPin) {
+        state.loginError = `Masukkan PIN akses untuk ${targetUser.name}.`;
+        render();
+        setTimeout(() => {
+          const pinEl = document.getElementById("loginPinInput");
+          if (pinEl) pinEl.focus();
+        }, 30);
+        return;
+      }
+
+      if (enteredPin !== requiredPin) {
+        state.loginError = "PIN akses staf tidak sesuai.";
+        render();
+        setTimeout(() => {
+          const pinEl = document.getElementById("loginPinInput");
+          if (pinEl) pinEl.focus();
+        }, 30);
+        return;
+      }
+
+      completeLoginUser(targetUser);
+    }
+
     function completeLoginUser(userObj) {
       state.user = {
         id: userObj.id,
@@ -605,43 +692,12 @@
       state.loginSelectedUser = null;
       state.loginPinInput = "";
       state.loginError = "";
+      state.operatorManualDivOverride = false;
       saveSession(state.user);
+      if (state.user.role === "Operator") {
+        autoFocusOperatorDivision(true);
+      }
       render();
-    }
-
-    function submitLogin(e) {
-      if (e) e.preventDefault();
-      let targetUser = state.loginSelectedUser;
-      if (!targetUser) {
-        const matches = findMatchingUsers(state.loginQuery);
-        if (matches.length === 1) {
-          targetUser = matches[0];
-        } else if (matches.length > 1) {
-          state.loginError = "Ditemukan beberapa nama serupa, ketuk nama Anda pada daftar.";
-          render();
-          return;
-        } else {
-          state.loginError = "Nama atau ID karyawan tidak ditemukan.";
-          render();
-          return;
-        }
-      }
-
-      if (targetUser.role !== "Operator") {
-        const reqPin = getRequiredPinForUser(targetUser);
-        if (String(state.loginPinInput || "").trim() !== reqPin) {
-          state.loginSelectedUser = targetUser;
-          state.loginError = "Kode PIN salah. Silakan periksa kembali.";
-          render();
-          setTimeout(() => {
-            const pinEl = document.getElementById("loginPinInput");
-            if (pinEl) pinEl.focus();
-          }, 30);
-          return;
-        }
-      }
-
-      completeLoginUser(targetUser);
     }
 
     function logoutUser() {
@@ -654,36 +710,32 @@
       render();
     }
 
-    // --- NAVIGASI & FILTER ---
-    function switchTab(tab) {
-      state.activeTab = tab;
-      render();
-    }
-
+    // --- KELOLA TANGGAL, DIVISI & MODAL SEL JADWAL ---
     function setDate(newDate) {
       if (!newDate) return;
       state.date = newDate;
+      state.operatorManualDivOverride = false;
+      if (state.user && state.user.role === "Operator") {
+        autoFocusOperatorDivision(true);
+      }
       render();
     }
 
     function stepDate(delta) {
       state.date = shiftDateStr(state.date, delta);
+      state.operatorManualDivOverride = false;
+      if (state.user && state.user.role === "Operator") {
+        autoFocusOperatorDivision(true);
+      }
       render();
     }
 
     function setDivision(div) {
       state.division = div;
+      if (state.user && state.user.role === "Operator") {
+        state.operatorManualDivOverride = true;
+      }
       render();
-    }
-
-    function setFilter(key, val) {
-      state[key] = val;
-      render();
-    }
-
-    // --- AKSI MATRIKS JADWAL ---
-    function canEditSchedule() {
-      return state.user && ["Admin", "QC", "Setter"].includes(state.user.role);
     }
 
     function openCellModal(unitId, shift) {
@@ -691,6 +743,7 @@
       const machines = getMachinesForDivision(state.division);
       const unit = machines.find(m => m.id === unitId);
       if (!unit) return;
+
       const rot = getRotationInfo(state.date);
       const group = rot.shiftToGroup[shift] || "GRUP A";
       const docId = getScheduleDocId(state.date, state.division, shift, unit.id);
@@ -704,15 +757,15 @@
         group,
         unitId: unit.id,
         unitName: unit.name,
+        operatorId: existing.operatorId || "",
         assemblyDiv: existing.assemblyDiv || "",
         assemblyDivFilter: existing.assemblyDiv || "ALL",
         itemSearch: "",
         showItemPicker: !existing.item,
         item: existing.item || "",
         instruction: existing.instruction || "",
-        operatorId: existing.operatorId || "",
-        status: existing.status || "Running",
-        note: existing.note || ""
+        note: existing.note || "",
+        status: existing.status || "Running"
       };
       render();
     }
@@ -775,7 +828,7 @@
       }
 
       selectCellMasterItem(chosenDiv, rawName);
-      showToast(`[${chosenDiv}] ${rawName} ditambahkan ke database`, "success");
+      showToast(`[${chosenDiv}] ${rawName} didaftarkan & dipilih`, "success");
     }
 
     function copyPreviousColumnCell() {
@@ -783,24 +836,28 @@
       const m = state.cellModal;
       const prevSrc = getPreviousShiftSource(m.date, m.division, m.shift, m.unitId);
       const prevSc = state.schedules[prevSrc.docId];
-      if (!prevSc || (!prevSc.item && !prevSc.instruction && !prevSc.note)) {
+      if (!prevSc || (!prevSc.item && !prevSc.instruction && !prevSc.note && prevSc.status !== "OFF")) {
         showToast(`Kolom ${prevSrc.label} masih kosong`, "error");
         return;
       }
+
       m.assemblyDiv = prevSc.assemblyDiv || "";
+      m.assemblyDivFilter = prevSc.assemblyDiv || "ALL";
       m.item = prevSc.item || "";
-      m.showItemPicker = !m.item;
+      m.itemSearch = "";
+      m.showItemPicker = !prevSc.item;
       m.instruction = prevSc.instruction || "";
-      m.status = prevSc.status || "Running";
       m.note = prevSc.note || "";
-      showToast(`Disalin dari ${prevSrc.label}`, "success");
+      m.status = prevSc.status || "Running";
       render();
+      showToast(`Disalin dari ${prevSrc.label}`, "success");
     }
 
     function applyQuickTag(tag) {
       if (!state.cellModal) return;
-      state.cellModal.instruction = state.cellModal.instruction === tag ? "" : tag;
-      if (state.cellModal.instruction === "SETUP") {
+      const nextTag = state.cellModal.instruction === tag ? "" : tag;
+      state.cellModal.instruction = nextTag;
+      if (nextTag === "SETUP") {
         state.cellModal.status = "Setup";
       } else if (state.cellModal.status === "Setup") {
         state.cellModal.status = "Running";
@@ -808,12 +865,12 @@
       render();
     }
 
-    function setCellStatusSwitch(statusVal) {
+    function setCellStatusSwitch(val) {
       if (!state.cellModal) return;
-      state.cellModal.status = statusVal;
-      if (statusVal === "Setup" && !state.cellModal.instruction) {
+      state.cellModal.status = val;
+      if (val === "Setup" && !state.cellModal.instruction) {
         state.cellModal.instruction = "SETUP";
-      } else if (statusVal !== "Setup" && state.cellModal.instruction === "SETUP") {
+      } else if (val === "Running" && state.cellModal.instruction === "SETUP") {
         state.cellModal.instruction = "";
       }
       render();
@@ -823,10 +880,12 @@
       if (e) e.preventDefault();
       if (!state.cellModal) return;
       const m = state.cellModal;
-      const cleanItem = String(m.item || "").trim().toUpperCase();
+      const fallbackTyped = String(m.itemSearch || "").trim().toUpperCase();
+      const cleanItem = String(m.item || fallbackTyped || "").trim().toUpperCase();
       const cleanInst = String(m.instruction || "").trim();
       const cleanNote = String(m.note || "").trim();
       const opObj = state.operators.find(o => o.id === m.operatorId);
+      const resolvedAssemblyDiv = m.assemblyDiv || (cleanItem && m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : "");
 
       const payload = {
         date: m.date,
@@ -837,7 +896,7 @@
         unitName: m.unitName,
         operatorId: opObj ? opObj.id : "",
         operatorNameRaw: opObj ? opObj.name : "",
-        assemblyDiv: m.assemblyDiv || "",
+        assemblyDiv: resolvedAssemblyDiv,
         item: cleanItem,
         instruction: cleanInst,
         note: cleanNote,
@@ -953,14 +1012,51 @@
     }
 
     // --- INPUT & EDIT HASIL PRODUKSI (OK / NG) ---
+    function findOperatorTasksForDate(userObj, dateStr) {
+      if (!userObj) return [];
+      const uNameLower = String(userObj.name || "").trim().toLowerCase();
+      return Object.values(state.schedules).filter(sc => {
+        if (!sc || sc.date !== dateStr || sc.status === "OFF") return false;
+        if (sc.operatorId === userObj.id) return true;
+        if (!sc.operatorId && sc.operatorNameRaw && sc.operatorNameRaw.trim().toLowerCase() === uNameLower) return true;
+        return false;
+      });
+    }
+
+    function autoFocusOperatorDivision(force = false) {
+      if (!state.user || state.user.role !== "Operator") return;
+      if (!force && state.operatorManualDivOverride) return;
+      const tasks = findOperatorTasksForDate(state.user, state.date);
+      if (tasks.length > 0 && tasks[0].division) {
+        state.division = tasks[0].division;
+      }
+    }
+
+    function scrollToOperatorUnitRow(unitId) {
+      const el = document.getElementById(`op-unit-row-${unitId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+
+    function getOperatorShiftForDate(userObj, dateStr) {
+      const rot = getRotationInfo(dateStr);
+      const uGroup = String(userObj?.group || "").trim().toUpperCase();
+      let foundShift = "PAGI";
+      Object.entries(rot.shiftToGroup).forEach(([sh, grp]) => {
+        if (grp === uGroup) foundShift = sh;
+      });
+      return foundShift;
+    }
+
     function openOutputModal(unitId, shift, divOverride) {
       const activeDiv = divOverride || state.division || "Sablon";
       const machines = getMachinesForDivision(activeDiv);
       const unit = machines.find(m => m.id === unitId) || machines[0] || { id: unitId, name: unitId };
-      const activeShift = shift || "PAGI";
+      const isOperator = state.user && state.user.role === "Operator";
+      const activeShift = shift || (isOperator ? getOperatorShiftForDate(state.user, state.date) : "PAGI");
       const docId = getScheduleDocId(state.date, activeDiv, activeShift, unit.id);
       const sc = state.schedules[docId] || {};
-      const isOperator = state.user && state.user.role === "Operator";
       const targetOpId = isOperator ? state.user.id : (sc.operatorId || "");
 
       state.inputModal = {
@@ -984,9 +1080,13 @@
     }
 
     function openEditLogModal(logId) {
-      if (!state.user || state.user.role === "Operator") return;
+      if (!state.user) return;
       const log = state.logs.find(l => l.id === logId);
       if (!log) return;
+      const isOperator = state.user.role === "Operator";
+      if (isOperator && (log.operatorId !== state.user.id || log.date !== getLocalTodayStr())) {
+        return;
+      }
 
       state.inputModal = {
         editId: log.id,
@@ -1038,6 +1138,37 @@
       render();
     }
 
+    async function registerAndSelectOutputItem() {
+      if (!state.inputModal) return;
+      const m = state.inputModal;
+      const rawName = String(m.itemSearch || "").trim().toUpperCase();
+      if (!rawName) return;
+      const chosenDiv = m.assemblyDivFilter && m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : "ALI";
+
+      const existing = state.targets.find(
+        t => t.division === m.division &&
+          String(t.item || "").trim().toUpperCase() === rawName &&
+          (t.assemblyDiv || "ALI") === chosenDiv
+      );
+
+      if (!existing) {
+        const tgtId = `TGT_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const payload = {
+          id: tgtId,
+          division: m.division,
+          assemblyDiv: chosenDiv,
+          item: rawName,
+          qty: 0,
+          updatedAt: Date.now()
+        };
+        state.targets.push(payload);
+        persistDoc("targets", tgtId, payload);
+      }
+
+      selectOutputMasterItem(chosenDiv, rawName);
+      showToast(`[${chosenDiv}] ${rawName} dipilih`, "success");
+    }
+
     function handleOutputModalDivChange(newDiv) {
       if (!state.inputModal) return;
       state.inputModal.division = newDiv;
@@ -1079,14 +1210,20 @@
       if (e) e.preventDefault();
       if (!state.inputModal || !state.user) return;
       const m = state.inputModal;
-      const itemClean = String(m.item || "").trim().toUpperCase();
+      const typedFallback = String(m.itemSearch || "").trim().toUpperCase();
+      const itemClean = String(m.item || typedFallback || "").trim().toUpperCase();
       if (!itemClean) {
-        showToast("Pilih nama item terlebih dahulu", "error");
+        showToast("Pilih atau ketik nama item terlebih dahulu", "error");
         return;
       }
 
       const okNum = Math.max(0, Number(m.ok || 0));
       const ngNum = Math.max(0, Number(m.ng || 0));
+      if (okNum === 0 && ngNum === 0) {
+        showToast("Isi jumlah Hasil OK atau NG terlebih dahulu", "error");
+        return;
+      }
+
       const isOperator = state.user.role === "Operator";
       const chosenOpId = isOperator ? state.user.id : (m.operatorId || state.user.id);
       const opObj = state.operators.find(o => o.id === chosenOpId) || {
@@ -1100,6 +1237,7 @@
       const isEdit = Boolean(m.editId);
       const existingLog = isEdit ? state.logs.find(l => l.id === m.editId) : null;
       const logId = isEdit ? m.editId : `LOG_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const resolvedAssemblyDiv = m.assemblyDiv || (m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : "");
 
       const logObj = {
         id: logId,
@@ -1111,7 +1249,7 @@
         operatorId: opObj.id,
         operatorName: opObj.name,
         group: opObj.group || "",
-        assemblyDiv: m.assemblyDiv || "",
+        assemblyDiv: resolvedAssemblyDiv,
         item: itemClean,
         ok: okNum,
         ng: ngNum,
@@ -1257,10 +1395,13 @@
 
     async function deleteOperator(opId) {
       if (opId === "ADM-001") {
-        showToast("Admin utama tidak dapat dihapus", "error");
+        showToast("Akun Admin utama tidak dapat dihapus", "error");
         return;
       }
-      markSeedIdDeleted(opId);
+      const isSeed = DEFAULT_SEED_OPERATORS.some(s => s.id === opId);
+      if (isSeed) {
+        markSeedIdDeleted(opId);
+      }
       state.operators = state.operators.filter(o => o.id !== opId);
       render();
       await removeDocFromDb("operators", opId);
@@ -1278,19 +1419,28 @@
       const existing = state.targets.find(
         t => t.division === division &&
           (t.assemblyDiv || "ALI") === assemblyDiv &&
-          (t.item || "").toUpperCase() === item
+          String(t.item || "").trim().toUpperCase() === item
       );
-      const id = existing ? existing.id : `TGT_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      const payload = { id, division, assemblyDiv, item, qty, updatedAt: Date.now() };
+
+      const tgtId = existing ? existing.id : `TGT_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const payload = {
+        id: tgtId,
+        division,
+        assemblyDiv,
+        item,
+        qty,
+        updatedAt: Date.now()
+      };
 
       if (existing) {
         Object.assign(existing, payload);
       } else {
         state.targets.push(payload);
       }
+
       render();
-      await persistDoc("targets", id, payload);
-      showToast(`Target [${assemblyDiv}] ${item} tersimpan`, "success");
+      await persistDoc("targets", tgtId, payload);
+      showToast(`[${assemblyDiv}] ${item} tersimpan`, "success");
     }
 
     async function deleteTarget(tgtId) {
@@ -1300,117 +1450,149 @@
       showToast("Item target dihapus");
     }
 
-    // --- KOMPONEN TAMPILAN ---
+    // --- HEADER PROFIL & NAVIGASI DIVISI ---
     function renderHeader() {
       const u = state.user;
       const rot = getRotationInfo(state.date);
-      const daySchedules = Object.values(state.schedules).filter(
-        sc => sc && sc.date === state.date && sc.division === state.division && (sc.item || sc.operatorId)
+      const isOperator = u.role === "Operator";
+
+      const divSchedules = Object.values(state.schedules).filter(
+        sc => sc && sc.date === state.date && sc.division === state.division
       );
-      const needOpCount = daySchedules.filter(sc => sc.item && !sc.operatorId && sc.status !== "OFF").length;
-      const dayLogs = state.logs.filter(l => l.date === state.date);
-      const totalOk = dayLogs.reduce((acc, l) => acc + Number(l.ok || 0), 0);
+      const scheduledCount = divSchedules.filter(
+        sc => sc.item || sc.operatorId || sc.status === "Setup" || sc.status === "OFF"
+      ).length;
+      const needOpCount = divSchedules.filter(
+        sc => sc.item && sc.status !== "OFF" && !sc.operatorId && !sc.operatorNameRaw
+      ).length;
+
+      const todayLogs = state.logs.filter(l => {
+        if (l.date !== state.date) return false;
+        if (isOperator) return l.operatorId === u.id;
+        return l.division === state.division;
+      });
+      const totalOkCount = todayLogs.reduce((acc, l) => acc + Number(l.ok || 0), 0);
+
+      const divisions = [
+        { id: "Sablon", label: "Sablon", icon: "▤" },
+        { id: "Cat Semprot", label: "Semprot", icon: "✦" },
+        { id: "ROTARI", label: "Rotari", icon: "⟳" }
+      ];
 
       return `
-        <header class="bg-white border-b border-[#dbdbdb]/70 sticky top-0 z-30">
-          <div class="max-w-3xl mx-auto px-4 pt-3 pb-3 space-y-3">
+        <header class="bg-white border-b border-[#dbdbdb]/80">
+          <div class="max-w-3xl mx-auto px-3.5 pt-2.5 pb-3 space-y-3">
+            <!-- Baris Top Brand & Jam -->
             <div class="flex items-center justify-between">
               <div class="flex items-center gap-1.5">
-                <span class="font-black text-base tracking-tight text-slate-900">printing.grobogan</span>
-                <span class="w-4 h-4 rounded-full bg-[#0095f6] text-white text-[9px] flex items-center justify-center font-black">✓</span>
+                <span class="text-base font-black tracking-tight text-slate-900">printing.grobogan</span>
+                <span class="w-4 h-4 rounded-full bg-[#0095f6] text-white text-[9px] font-black flex items-center justify-center">✓</span>
               </div>
               <div class="flex items-center gap-2">
-                <span id="liveClock" class="text-[11px] font-bold text-slate-400">${formatLiveDateTime()}</span>
+                <span id="liveClock" class="text-[11px] font-bold text-slate-400 tabular-nums">${formatLiveDateTime()}</span>
                 <button type="button" onclick="logoutUser()"
-                  class="px-3 py-1 rounded-lg ig-btn-secondary text-xs font-bold">
+                  class="px-3 py-1 rounded-lg ig-btn-secondary text-xs font-extrabold">
                   Keluar
                 </button>
               </div>
             </div>
 
-            <div class="flex items-center gap-4">
+            <!-- Baris Avatar & Statistik -->
+            <div class="flex items-center justify-between gap-3">
               <div class="w-16 h-16 rounded-full p-[2.5px] ig-story-ring shrink-0">
                 <div class="w-full h-full rounded-full bg-slate-900 text-white flex items-center justify-center font-black text-lg border-2 border-white">
                   ${esc(getInitials(u.name))}
                 </div>
               </div>
+
               <div class="flex-1 grid grid-cols-3 text-center">
                 <div>
-                  <div class="text-base font-black text-slate-900">${daySchedules.length}</div>
-                  <div class="text-[11px] text-slate-500">Terjadwal</div>
+                  <div class="text-base font-black text-slate-900">${scheduledCount}</div>
+                  <div class="text-[11px] font-semibold text-slate-500">Terjadwal</div>
                 </div>
                 <div>
-                  <div class="text-base font-black ${needOpCount > 0 ? 'text-amber-600' : 'text-slate-900'}">${needOpCount}</div>
-                  <div class="text-[11px] text-slate-500">Butuh Op</div>
+                  <div class="text-base font-black ${needOpCount > 0 ? 'text-amber-500' : 'text-slate-900'}">${needOpCount}</div>
+                  <div class="text-[11px] font-semibold text-slate-500">Butuh Op</div>
                 </div>
                 <div>
-                  <div class="text-base font-black text-emerald-600">${totalOk.toLocaleString("id-ID")}</div>
-                  <div class="text-[11px] text-slate-500">Total OK</div>
+                  <div class="text-base font-black text-emerald-600">${totalOkCount.toLocaleString("id-ID")}</div>
+                  <div class="text-[11px] font-semibold text-slate-500">Total OK</div>
                 </div>
               </div>
             </div>
 
+            <!-- Identitas Pengguna -->
             <div class="space-y-0.5">
-              <div class="flex items-center gap-2">
-                <span class="text-sm font-extrabold text-slate-900">${esc(u.name)}</span>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-sm font-black text-slate-900">${esc(u.name)}</span>
                 <span class="px-2 py-0.5 rounded-md bg-sky-50 text-[#0095f6] text-[10px] font-extrabold">${esc(u.role)}</span>
               </div>
-              <div class="text-[11px] font-semibold text-slate-500">
-                ${esc(u.group || "SEMUA SHIFT")} • ID: ${esc(u.id)}
+              <div class="text-[11px] font-bold text-slate-500">
+                ${esc(u.role.toUpperCase())} • ${isOperator ? esc(u.group || "-") : "SEMUA SHIFT"} • ID: ${esc(u.id)}
               </div>
               <div class="text-[11px] font-bold text-[#0095f6]">
                 Manajemen Sistem • ${esc(rot.rangeLabel)}
               </div>
             </div>
 
-            ${canEditSchedule() ? `
-              <div class="grid grid-cols-2 gap-2">
+            <!-- Tombol Aksi Jadwal (Khusus Staf) -->
+            ${canEditSchedule() && state.activeTab === "jadwal" ? `
+              <div class="grid ${u.role === 'Admin' ? 'grid-cols-2' : 'grid-cols-1'} gap-2">
                 <button type="button" onclick="releaseCurrentSchedule()"
-                  class="py-1.5 rounded-lg ig-btn-primary text-xs font-bold">
+                  class="py-2 rounded-xl ig-btn-primary text-xs font-extrabold">
                   Rilis Jadwal
                 </button>
-                <button type="button" onclick="clearDayDivisionSchedule()"
-                  class="py-1.5 rounded-lg ig-btn-secondary text-xs font-bold">
-                  Kosongkan Jadwal
-                </button>
+                ${u.role === "Admin" ? `
+                  <button type="button" onclick="clearDayDivisionSchedule()"
+                    class="py-2 rounded-xl ig-btn-secondary text-xs font-extrabold">
+                    Kosongkan Jadwal
+                  </button>
+                ` : ""}
               </div>
             ` : ""}
 
-            <!-- Story Highlight Divisi Produksi -->
-            <div class="grid grid-cols-3 gap-2 pt-1">
-              ${[
-                { id: "Sablon", label: "Sablon", icon: "☰" },
-                { id: "Cat Semprot", label: "Semprot", icon: "✦" },
-                { id: "ROTARI", label: "Rotari", icon: "↻" }
-              ].map(d => {
-                const active = state.division === d.id;
-                return `
-                  <button type="button" onclick="setDivision('${d.id}')" class="flex flex-col items-center gap-1">
-                    <div class="w-12 h-12 rounded-full p-[2px] ${active ? 'ig-story-ring' : 'bg-slate-200'}">
-                      <div class="w-full h-full rounded-full ${active ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'} flex items-center justify-center font-black text-base border-2 border-white">
-                        ${d.icon}
+            <!-- Pilihan Divisi (Lingkaran Cerita) -->
+            ${state.activeTab === "jadwal" ? `
+              <div class="grid grid-cols-3 gap-2 pt-1">
+                ${divisions.map(d => {
+                  const active = state.division === d.id;
+                  return `
+                    <button type="button" onclick="setDivision('${d.id}')" class="flex flex-col items-center gap-1">
+                      <div class="w-14 h-14 rounded-full p-[2px] ${active ? 'ig-story-ring' : 'bg-slate-200'}">
+                        <div class="w-full h-full rounded-full ${active ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'} border-2 border-white flex items-center justify-center text-base font-black">
+                          ${d.icon}
+                        </div>
                       </div>
-                    </div>
-                    <span class="text-[11px] font-extrabold ${active ? 'text-slate-900' : 'text-slate-500'}">${d.label}</span>
-                  </button>
-                `;
-              }).join("")}
-            </div>
+                      <span class="text-[11px] font-extrabold ${active ? 'text-slate-900' : 'text-slate-500'}">${d.label}</span>
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+            ` : ""}
           </div>
         </header>
       `;
     }
 
+    // --- HALAMAN JADWAL MATRIKS (ADMIN / QC / SETTER / KOORDINATOR) ---
     function renderAdminSchedule() {
       const rot = getRotationInfo(state.date);
       const editable = canEditSchedule();
-      let machines = getMachinesForDivision(state.division);
+      const allMachines = getMachinesForDivision(state.division);
 
+      let machines = [...allMachines];
       if (state.division === "Sablon" && state.sablonLineFilter !== "ALL") {
         machines = machines.filter(m => m.line === state.sablonLineFilter);
       }
 
-      const shifts = ["PAGI", "SIANG", "MALAM"];
+      const lineFilters = [
+        { id: "Line A", label: "Line A" },
+        { id: "Line B", label: "Line B" },
+        { id: "Line C", label: "Line C" },
+        { id: "ALL", label: `Semua (${SABLON_MACHINES.length})` }
+      ];
+
+      let lastLineHeader = "";
 
       return `
         <div class="space-y-3">
@@ -1419,10 +1601,9 @@
             <button type="button" onclick="stepDate(-1)"
               class="w-9 h-9 rounded-xl ig-btn-secondary font-black text-sm flex items-center justify-center">◀</button>
             <div class="flex items-center gap-2">
-              <input type="date" value="${esc(state.date)}" onchange="setDate(this.value)"
-                class="px-3 py-1.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-extrabold text-slate-900" />
+              <span class="text-xs font-black text-slate-900">${formatShortIndoDate(state.date)}</span>
               <button type="button" onclick="setDate('${getLocalTodayStr()}')"
-                class="px-2.5 py-1.5 rounded-xl bg-sky-50 text-[#0095f6] text-[11px] font-extrabold">
+                class="px-2.5 py-1 rounded-lg bg-sky-50 text-[#0095f6] text-[10.5px] font-extrabold">
                 Hari Ini
               </button>
             </div>
@@ -1433,93 +1614,113 @@
           <!-- Filter Line Sablon -->
           ${state.division === "Sablon" ? `
             <div class="bg-white p-1 rounded-2xl border border-[#dbdbdb]/80 grid grid-cols-4 gap-1">
-              ${[
-                { id: "Line A", label: "Line A" },
-                { id: "Line B", label: "Line B" },
-                { id: "Line C", label: "Line C" },
-                { id: "ALL", label: "Semua (29)" }
-              ].map(f => `
-                <button type="button" onclick="setFilter('sablonLineFilter', '${f.id}')"
-                  class="py-1.5 rounded-xl text-xs font-extrabold transition ${state.sablonLineFilter === f.id ? 'bg-[#0095f6] text-white' : 'text-slate-600 hover:bg-slate-50'}">
-                  ${f.label}
+              ${lineFilters.map(lf => `
+                <button type="button" onclick="setFilter('sablonLineFilter', '${lf.id}')"
+                  class="py-1.5 rounded-xl text-[11px] font-extrabold transition ${state.sablonLineFilter === lf.id ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
+                  ${lf.label}
                 </button>
               `).join("")}
             </div>
           ` : ""}
 
-          <!-- Tabel Matriks Jadwal 5 Kolom (Header Biru Instagram) -->
-          <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden shadow-xs">
+          <!-- Tabel Matriks Jadwal (Header Biru Instagram, Teks Rata Tengah) -->
+          <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
             <table class="w-full table-fixed border-collapse text-center">
               <thead>
                 <tr class="bg-[#0095f6] text-white">
-                  <th class="w-[14%] py-2 px-0.5 text-[10px] font-black border-r border-white/20">MESIN</th>
-                  ${shifts.map(sh => `
-                    <th class="w-[23%] py-1.5 px-0.5 border-r border-white/20">
-                      <div class="text-[10px] font-black">${sh}</div>
-                      <div class="text-[8.5px] font-extrabold text-sky-100">${esc(rot.shiftToGroup[sh])}</div>
-                      <div class="text-[7.5px] font-semibold text-white/80 truncate">${esc(rot.koordByShift[sh])}</div>
+                  <th class="w-[12%] py-2 px-0.5 text-[9.5px] font-black border-r border-sky-400">MESIN</th>
+                  ${["PAGI", "SIANG", "MALAM"].map(sh => `
+                    <th class="w-[24%] py-1.5 px-1 border-r border-sky-400">
+                      <div class="text-[10px] font-black leading-tight">${sh}</div>
+                      <div class="text-[8.5px] font-extrabold text-sky-100 leading-tight">${esc(rot.shiftToGroup[sh])}</div>
+                      <div class="text-[8px] font-bold text-white/90 truncate leading-tight">${esc(rot.koordByShift[sh])}</div>
                     </th>
                   `).join("")}
-                  <th class="w-[17%] py-2 px-0.5 text-[10px] font-black text-amber-200">KET</th>
+                  <th class="w-[16%] py-2 px-1 text-[9.5px] font-black text-amber-200">KET</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-200">
                 ${machines.map(unit => {
                   const setupDoc = state.machineSetups[getSetupDocId(state.division, unit.id)];
-                  return `
-                    <tr class="align-middle">
-                      <td class="py-2 px-0.5 bg-[#fafafa] border-r border-slate-200 font-black text-[10.5px] text-slate-800 leading-tight">
-                        <div>${esc(unit.shortCode)}</div>
-                        ${state.division === "ROTARI" ? `<div class="text-[7.5px] font-semibold text-slate-500 mt-0.5 line-clamp-2">${esc(unit.name)}</div>` : ""}
-                      </td>
-                      ${shifts.map(sh => {
-                        const docId = getScheduleDocId(state.date, state.division, sh, unit.id);
-                        const sc = state.schedules[docId];
-                        const hasItem = sc && (sc.item || sc.instruction || sc.note);
-                        const setupFlag = isScheduleSetup(sc);
-                        const needOp = sc && sc.item && !sc.operatorId && sc.status !== "OFF";
-                        const opObj = sc && sc.operatorId ? state.operators.find(o => o.id === sc.operatorId) : null;
-                        const opLabel = opObj ? opObj.name : (sc && sc.operatorNameRaw ? sc.operatorNameRaw : "");
-                        const instText = sc && sc.instruction ? sc.instruction : "";
+                  let lineDivider = "";
+                  if (((state.division === "Sablon" && state.sablonLineFilter === "ALL") || state.division === "Cat Semprot") && unit.line !== lastLineHeader) {
+                    lastLineHeader = unit.line;
+                    lineDivider = `
+                      <tr class="bg-slate-100">
+                        <td colspan="5" class="py-1 text-[9.5px] font-black uppercase tracking-wider text-slate-600">
+                          ${esc(unit.line)}
+                        </td>
+                      </tr>
+                    `;
+                  }
 
-                        let cellBg = "bg-white hover:bg-slate-50";
-                        if (sc && sc.status === "OFF") cellBg = "bg-slate-100/70";
-                        else if (setupFlag) cellBg = "bg-purple-50/70";
-                        else if (needOp) cellBg = "bg-amber-50/80";
+                  return `
+                    ${lineDivider}
+                    <tr class="align-middle">
+                      <td class="py-2 px-0.5 border-r border-slate-200 bg-[#fafafa]">
+                        <div class="text-[10px] font-black text-slate-900 leading-tight">${esc(unit.shortCode)}</div>
+                        ${state.division === "ROTARI" ? `
+                          <div class="text-[7.5px] font-semibold text-slate-500 leading-tight mt-0.5 line-clamp-2">${esc(unit.name)}</div>
+                        ` : ""}
+                      </td>
+
+                      ${["PAGI", "SIANG", "MALAM"].map(sh => {
+                        const sc = state.schedules[getScheduleDocId(state.date, state.division, sh, unit.id)];
+                        const opObj = sc && sc.operatorId ? state.operators.find(o => o.id === sc.operatorId) : null;
+                        const opName = opObj ? opObj.name : (sc && sc.operatorNameRaw ? sc.operatorNameRaw : "");
+                        const setupFlag = isScheduleSetup(sc);
+                        const needsOp = Boolean(sc && sc.item && sc.status !== "OFF" && !opName);
 
                         return `
-                          <td onclick="${editable ? `openCellModal('${esc(unit.id)}','${sh}')` : ''}"
-                            class="py-2 px-1 border-r border-slate-200 ${cellBg} ${editable ? 'cursor-pointer' : ''} transition">
-                            <div class="min-h-[42px] flex flex-col items-center justify-center gap-0.5">
-                              ${sc && sc.status === "OFF" ? `
-                                <span class="text-[9.5px] font-extrabold text-slate-400">OFF</span>
-                              ` : hasItem ? `
-                                ${sc.assemblyDiv ? `
-                                  <span class="px-1 py-[0.5px] rounded bg-slate-800 text-white text-[7px] font-black">${esc(sc.assemblyDiv)}</span>
+                          <td ${editable ? `onclick="openCellModal('${escJsAttr(unit.id)}','${sh}')"` : ""}
+                            class="p-1 border-r border-slate-200 align-top ${editable ? 'cursor-pointer active:bg-sky-50/70' : ''} ${needsOp ? 'bg-amber-50/80' : 'bg-white'}">
+                            <div class="min-h-[54px] flex flex-col items-center justify-between gap-0.5 text-center">
+                              <div class="w-full flex-1 flex flex-col items-center justify-center">
+                                ${setupFlag ? `
+                                  <span class="px-1.5 py-[0.5px] mb-0.5 rounded bg-purple-600 text-white text-[7.5px] font-black">SETUP</span>
                                 ` : ""}
-                                ${sc.item ? `<div class="text-[9.5px] font-extrabold text-slate-900 uppercase break-words line-clamp-2">${esc(sc.item)}</div>` : ""}
-                                ${instText ? `<div class="text-[8px] font-extrabold ${setupFlag ? 'text-purple-700' : 'text-rose-600'} leading-none">${esc(instText)}</div>` : ""}
-                                ${sc.note ? `<div class="text-[7.5px] font-semibold text-slate-500 leading-tight line-clamp-2">${esc(sc.note)}</div>` : ""}
-                                <div class="w-full border-t border-slate-200/80 pt-0.5 mt-0.5">
-                                  ${opLabel ? `
-                                    <div class="text-[8.5px] font-extrabold text-[#0095f6] truncate">${esc(opLabel)}</div>
-                                  ` : `
-                                    <div class="text-[8px] font-extrabold text-amber-600">+ Isi Op</div>
-                                  `}
-                                </div>
-                              ` : `
-                                <span class="text-slate-300 text-xs">-</span>
-                              `}
+                                ${sc && sc.status === "OFF" ? `
+                                  <span class="text-[9px] font-extrabold text-slate-400">OFF</span>
+                                ` : sc && (sc.item || sc.instruction || sc.note) ? `
+                                  ${sc.assemblyDiv ? `<div class="mb-0.5">${getAssemblyDivBadge(sc.assemblyDiv, "xs")}</div>` : ""}
+                                  ${sc.item ? `
+                                    <div class="text-[9px] font-black text-slate-900 uppercase leading-tight break-words line-clamp-2">
+                                      ${esc(sc.item)}
+                                    </div>
+                                  ` : ""}
+                                  ${sc.instruction && sc.instruction.toUpperCase() !== "SETUP" ? `
+                                    <div class="text-[7.5px] font-extrabold text-rose-600 leading-tight line-clamp-1">${esc(sc.instruction)}</div>
+                                  ` : ""}
+                                  ${sc.note ? `
+                                    <div class="text-[7.5px] font-semibold text-slate-500 leading-tight line-clamp-1">${esc(sc.note)}</div>
+                                  ` : ""}
+                                ` : `
+                                  <span class="text-[10px] text-slate-300">-</span>
+                                `}
+                              </div>
+
+                              <div class="w-full border-t border-slate-100 pt-0.5">
+                                ${opName ? `
+                                  <div class="text-[8.5px] font-extrabold text-slate-700 truncate">${esc(opName)}</div>
+                                ` : needsOp ? `
+                                  <div class="text-[8px] font-extrabold text-amber-600">+ Isi Op</div>
+                                ` : `
+                                  <div class="text-[8px] text-slate-300">-</div>
+                                `}
+                              </div>
                             </div>
                           </td>
                         `;
                       }).join("")}
-                      <td onclick="${editable ? `openSetupModal('${esc(unit.id)}')` : ''}"
-                        class="py-2 px-1 bg-amber-50/30 ${editable ? 'cursor-pointer hover:bg-amber-50' : ''}">
+
+                      <td ${editable ? `onclick="openSetupModal('${escJsAttr(unit.id)}')"` : ""}
+                        class="p-1 bg-[#fafafa] align-middle ${editable ? 'cursor-pointer active:bg-sky-50/70' : ''}">
                         ${setupDoc && setupDoc.setupItem ? `
-                          <div class="text-[8.5px] font-extrabold text-slate-800 uppercase break-words line-clamp-3">${esc(setupDoc.setupItem)}</div>
+                          <div class="text-[8px] font-extrabold text-slate-800 uppercase leading-tight break-words line-clamp-3">
+                            ${esc(setupDoc.setupItem)}
+                          </div>
                         ` : `
-                          <span class="text-[8.5px] font-bold text-slate-300">+ Ket</span>
+                          <span class="text-[8px] font-semibold text-slate-300">${editable ? "+ Ket" : "-"}</span>
                         `}
                       </td>
                     </tr>
@@ -1532,21 +1733,152 @@
       `;
     }
 
+    // --- HALAMAN JADWAL GLOBAL SHIFT (OPERATOR) ---
+    function renderOperatorGlobalCell(unit, myShift, u, uNameLower) {
+      if (!unit) {
+        return `<td class="p-1.5 border border-slate-200 bg-[#fafafa]"></td>`;
+      }
+
+      const sc = state.schedules[getScheduleDocId(state.date, state.division, myShift, unit.id)];
+      const opObj = sc && sc.operatorId ? state.operators.find(o => o.id === sc.operatorId) : null;
+      const opName = opObj ? opObj.name : (sc && sc.operatorNameRaw ? sc.operatorNameRaw : "-");
+      const isMe = Boolean(
+        sc && (
+          sc.operatorId === u.id ||
+          (!sc.operatorId && sc.operatorNameRaw && sc.operatorNameRaw.trim().toLowerCase() === uNameLower)
+        )
+      );
+      const setupFlag = isScheduleSetup(sc);
+
+      return `
+        <td id="op-unit-row-${esc(unit.id)}"
+          class="p-1.5 border border-slate-200 align-top ${isMe ? 'bg-sky-50/90 ring-1 ring-inset ring-[#0095f6]' : 'bg-white'}">
+          <div class="min-h-[58px] flex flex-col items-center justify-between gap-0.5 text-center">
+            <div class="w-full flex items-center justify-center gap-1 flex-wrap">
+              <span class="px-1.5 py-[0.5px] rounded text-[9px] font-black ${isMe ? 'bg-[#0095f6] text-white' : 'bg-slate-100 text-slate-600'}">
+                ${esc(unit.shortCode)}${isMe ? ' • ANDA' : ''}
+              </span>
+              ${setupFlag ? `<span class="px-1 py-[0.5px] rounded bg-purple-600 text-white text-[7.5px] font-black">SETUP</span>` : ""}
+            </div>
+
+            ${state.division === "ROTARI" ? `
+              <div class="text-[8px] font-bold text-slate-500 leading-tight line-clamp-1">${esc(unit.name)}</div>
+            ` : ""}
+
+            <div class="w-full flex-1 flex flex-col items-center justify-center py-0.5">
+              ${sc && sc.status === "OFF" ? `
+                <span class="text-[9px] font-extrabold text-slate-400">OFF</span>
+              ` : sc && (sc.item || sc.instruction || sc.note) ? `
+                ${sc.assemblyDiv ? `<div class="mb-0.5">${getAssemblyDivBadge(sc.assemblyDiv, "xs")}</div>` : ""}
+                ${sc.item ? `
+                  <div class="text-[9.5px] font-black text-slate-900 uppercase leading-tight break-words line-clamp-2">
+                    ${esc(sc.item)}
+                  </div>
+                ` : ""}
+                ${sc.instruction && sc.instruction.toUpperCase() !== "SETUP" ? `
+                  <div class="text-[8px] font-extrabold text-rose-600 leading-tight line-clamp-1">${esc(sc.instruction)}</div>
+                ` : ""}
+                ${sc.note ? `
+                  <div class="text-[8px] font-semibold text-slate-500 leading-tight line-clamp-1">${esc(sc.note)}</div>
+                ` : ""}
+              ` : `
+                <span class="text-[9px] text-slate-300">-</span>
+              `}
+            </div>
+
+            <div class="w-full border-t border-slate-100 pt-0.5">
+              <div class="text-[9px] font-extrabold truncate ${isMe ? 'text-[#0095f6]' : (opName === '-' ? 'text-slate-300' : 'text-slate-700')}">
+                ${esc(opName)}
+              </div>
+            </div>
+          </div>
+        </td>
+      `;
+    }
+
     function renderOperatorDashboard() {
       const u = state.user;
       const rot = getRotationInfo(state.date);
-      let myShift = "PAGI";
-      Object.entries(rot.shiftToGroup).forEach(([sh, grp]) => {
-        if (grp === u.group) myShift = sh;
-      });
+      const myShift = getOperatorShiftForDate(u, state.date);
+      const uNameLower = String(u.name || "").trim().toLowerCase();
+      const myTasks = findOperatorTasksForDate(u, state.date);
+      const myTodayLogs = state.logs.filter(l => l.date === state.date && l.operatorId === u.id);
 
-      const myTasks = Object.values(state.schedules).filter(
-        sc => sc && sc.date === state.date && sc.operatorId === u.id && sc.status !== "OFF"
-      );
+      const allDivUnits = getMachinesForDivision(state.division);
+      const defaultUnitId = allDivUnits[0] ? allDivUnits[0].id : "SBL-A01";
 
-      const sablonUnits = SABLON_MACHINES.filter(m =>
-        state.sablonLineFilter === "ALL" ? true : m.line === state.sablonLineFilter
-      );
+      let globalGridHtml = "";
+      if (state.division === "Sablon") {
+        const lineA = SABLON_MACHINES.slice(0, 10);
+        const lineB = SABLON_MACHINES.slice(10, 20);
+        const lineC = SABLON_MACHINES.slice(20, 29);
+        const rowsHtml = Array.from({ length: 10 }, (_, idx) => `
+          <tr>
+            ${renderOperatorGlobalCell(lineA[idx], myShift, u, uNameLower)}
+            ${renderOperatorGlobalCell(lineB[idx], myShift, u, uNameLower)}
+            ${renderOperatorGlobalCell(lineC[idx] || null, myShift, u, uNameLower)}
+          </tr>
+        `).join("");
+
+        globalGridHtml = `
+          <table class="w-full table-fixed border-collapse text-center">
+            <thead>
+              <tr class="bg-[#0095f6] text-white">
+                <th class="w-1/3 py-1.5 px-1 text-[10px] font-black border-r border-sky-400">LINE A</th>
+                <th class="w-1/3 py-1.5 px-1 text-[10px] font-black border-r border-sky-400">LINE B</th>
+                <th class="w-1/3 py-1.5 px-1 text-[10px] font-black">LINE C</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+            </tbody>
+          </table>
+        `;
+      } else if (state.division === "Cat Semprot") {
+        const line1 = SPRAY_MACHINES.slice(0, 6);
+        const line2 = SPRAY_MACHINES.slice(6, 12);
+        const rowsHtml = Array.from({ length: 6 }, (_, idx) => `
+          <tr>
+            ${renderOperatorGlobalCell(line1[idx], myShift, u, uNameLower)}
+            ${renderOperatorGlobalCell(line2[idx], myShift, u, uNameLower)}
+          </tr>
+        `).join("");
+
+        globalGridHtml = `
+          <table class="w-full table-fixed border-collapse text-center">
+            <thead>
+              <tr class="bg-[#0095f6] text-white">
+                <th class="w-1/2 py-1.5 px-1 text-[10px] font-black border-r border-sky-400">LINE 1 (CS 1–6)</th>
+                <th class="w-1/2 py-1.5 px-1 text-[10px] font-black">LINE 2 (CS 7–12)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+            </tbody>
+          </table>
+        `;
+      } else {
+        const rowsHtml = [0, 2].map(idx => `
+          <tr>
+            ${renderOperatorGlobalCell(ROTARI_MACHINES[idx], myShift, u, uNameLower)}
+            ${renderOperatorGlobalCell(ROTARI_MACHINES[idx + 1], myShift, u, uNameLower)}
+          </tr>
+        `).join("");
+
+        globalGridHtml = `
+          <table class="w-full table-fixed border-collapse text-center">
+            <thead>
+              <tr class="bg-[#0095f6] text-white">
+                <th class="w-1/2 py-1.5 px-1 text-[10px] font-black border-r border-sky-400">ROTARI 1–2</th>
+                <th class="w-1/2 py-1.5 px-1 text-[10px] font-black">ROTARI 3–4</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+            </tbody>
+          </table>
+        `;
+      }
 
       return `
         <div class="space-y-3">
@@ -1554,9 +1886,17 @@
           <div class="bg-white p-2.5 rounded-2xl border border-[#dbdbdb]/80 flex items-center justify-between gap-2">
             <button type="button" onclick="stepDate(-1)"
               class="w-9 h-9 rounded-xl ig-btn-secondary font-black text-sm flex items-center justify-center">◀</button>
-            <div class="text-center">
-              <div class="text-xs font-black text-slate-900">${formatShortIndoDate(state.date)}</div>
-              <div class="text-[10.5px] font-bold text-[#0095f6]">Shift ${myShift} (${esc(u.group)})</div>
+            <div class="flex items-center gap-2">
+              <div class="text-center">
+                <div class="text-xs font-black text-slate-900">${formatShortIndoDate(state.date)}</div>
+                <div class="text-[10.5px] font-bold text-[#0095f6]">Shift ${myShift} (${esc(u.group || "-")})</div>
+              </div>
+              ${state.date !== getLocalTodayStr() ? `
+                <button type="button" onclick="setDate('${getLocalTodayStr()}')"
+                  class="px-2.5 py-1 rounded-lg bg-sky-50 text-[#0095f6] text-[10px] font-extrabold">
+                  Hari Ini
+                </button>
+              ` : ""}
             </div>
             <button type="button" onclick="stepDate(1)"
               class="w-9 h-9 rounded-xl ig-btn-secondary font-black text-sm flex items-center justify-center">▶</button>
@@ -1564,18 +1904,18 @@
 
           <!-- Penempatan Mesin Operator -->
           <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
-            <div class="px-3.5 py-2.5 bg-[#0095f6] text-white flex items-center justify-between">
-              <span class="text-xs font-black uppercase">Tugas Mesin Anda Hari Ini</span>
-              <button type="button" onclick="openOutputModal('SBL-A01','${myShift}','${esc(state.division)}')"
-                class="px-2.5 py-1 rounded-lg bg-white text-[#0095f6] text-[10.5px] font-extrabold">
+            <div class="px-3.5 py-2.5 bg-[#0095f6] text-white flex items-center justify-between gap-2">
+              <span class="text-xs font-black uppercase">Tugas Mesin Anda (${myTasks.length})</span>
+              <button type="button" onclick="openOutputModal('${escJsAttr(defaultUnitId)}','${escJsAttr(myShift)}','${escJsAttr(state.division)}')"
+                class="px-2.5 py-1 rounded-lg bg-white text-[#0095f6] text-[10.5px] font-extrabold shrink-0">
                 + Input Bebas / Pindah Mesin
               </button>
             </div>
 
             ${myTasks.length === 0 ? `
-              <div class="p-6 text-center space-y-2">
+              <div class="p-5 text-center space-y-2.5">
                 <div class="text-xs font-bold text-slate-500">Belum ada penempatan mesin untuk nama Anda pada tanggal ini.</div>
-                <button type="button" onclick="openOutputModal('SBL-A01','${myShift}','${esc(state.division)}')"
+                <button type="button" onclick="openOutputModal('${escJsAttr(defaultUnitId)}','${escJsAttr(myShift)}','${escJsAttr(state.division)}')"
                   class="px-4 py-2 rounded-xl ig-btn-primary text-xs font-bold">
                   + Input Hasil Produksi Manual
                 </button>
@@ -1585,39 +1925,48 @@
                 ${myTasks.map(sc => {
                   const setupFlag = isScheduleSetup(sc);
                   const setupObj = state.machineSetups[getSetupDocId(sc.division, sc.unitId)];
-                  const myLogsForUnit = state.logs.filter(
-                    l => l.date === state.date && l.operatorId === u.id && l.unitId === sc.unitId
-                  );
+                  const myLogsForUnit = myTodayLogs.filter(l => l.unitId === sc.unitId);
                   const unitLoggedOk = myLogsForUnit.reduce((acc, l) => acc + Number(l.ok || 0), 0);
 
                   return `
-                    <div class="p-3.5 flex items-center justify-between gap-3">
-                      <div class="min-w-0 space-y-0.5">
+                    <div class="p-3.5 flex items-center justify-between gap-3 bg-sky-50/30">
+                      <div class="min-w-0 space-y-1">
                         <div class="flex items-center gap-1.5 flex-wrap">
-                          <span class="px-2 py-0.5 rounded-md bg-[#0095f6] text-white text-[10px] font-black">${esc(sc.division)}</span>
-                          <span class="text-xs font-extrabold text-slate-900">${esc(sc.unitName || sc.unitId)}</span>
-                          ${sc.assemblyDiv ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-black">${esc(sc.assemblyDiv)}</span>` : ""}
-                          ${setupFlag ? `<span class="px-2 py-0.5 rounded-md bg-purple-600 text-white text-[9.5px] font-black">JADWAL SETUP</span>` : ""}
+                          <span class="px-2 py-0.5 rounded bg-[#0095f6] text-white text-[10px] font-black">${esc(sc.division)}</span>
+                          <span class="text-xs font-black text-slate-900">${esc(sc.unitName || sc.unitId)}</span>
+                          <span class="px-1.5 py-0.5 rounded bg-sky-100 text-[#0095f6] text-[9.5px] font-extrabold">${esc(sc.shift)}</span>
+                          ${setupFlag ? `<span class="px-1.5 py-0.5 rounded bg-purple-600 text-white text-[9.5px] font-black">SETUP</span>` : ""}
                         </div>
-                        <div class="text-sm font-black text-slate-900 uppercase">${esc(sc.item || "-")}</div>
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          ${sc.assemblyDiv ? getAssemblyDivBadge(sc.assemblyDiv, "sm") : ""}
+                          <span class="text-sm font-black text-slate-900 uppercase">${esc(sc.item || "-")}</span>
+                        </div>
                         ${sc.instruction && sc.instruction.toUpperCase() !== "SETUP" ? `
                           <div class="text-[11px] font-extrabold text-rose-600">${esc(sc.instruction)}</div>
                         ` : ""}
                         ${sc.note ? `
-                          <div class="text-[10.5px] font-semibold text-slate-600">Ket / Sisi: ${esc(sc.note)}</div>
+                          <div class="text-[11px] font-semibold text-slate-600">Ket / Sisi: ${esc(sc.note)}</div>
                         ` : ""}
                         ${setupObj && setupObj.setupItem ? `
                           <div class="text-[10.5px] font-semibold text-amber-700">Ket Mesin: ${esc(setupObj.setupItem)}</div>
                         ` : ""}
-                        ${myLogsForUnit.length > 0 ? `
-                          <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100/80 text-emerald-800 text-[10px] font-extrabold mt-0.5">
-                            ✓ Setor ${myLogsForUnit.length}x (${unitLoggedOk.toLocaleString("id-ID")} OK)
-                          </div>
-                        ` : ""}
+                        <div class="flex items-center gap-2 flex-wrap">
+                          ${myLogsForUnit.length > 0 ? `
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">
+                              ✓ Setor ${myLogsForUnit.length}x (${unitLoggedOk.toLocaleString("id-ID")} OK)
+                            </span>
+                          ` : ""}
+                          ${sc.division === state.division ? `
+                            <button type="button" onclick="scrollToOperatorUnitRow('${escJsAttr(sc.unitId)}')"
+                              class="text-[10.5px] font-extrabold text-[#0095f6] underline">
+                              Lihat di Jadwal Global ↓
+                            </button>
+                          ` : ""}
+                        </div>
                       </div>
 
-                      <button type="button" onclick="openOutputModal('${esc(sc.unitId)}','${esc(sc.shift)}','${esc(sc.division)}')"
-                        class="px-3 py-2 rounded-xl ig-btn-primary text-xs font-bold shrink-0 text-center leading-tight">
+                      <button type="button" onclick="openOutputModal('${escJsAttr(sc.unitId)}','${escJsAttr(sc.shift)}','${escJsAttr(sc.division)}')"
+                        class="px-3.5 py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold shrink-0 text-center leading-tight">
                         ${myLogsForUnit.length > 0 ? "+ Tambah /<br>Pindah Mesin" : "Input Hasil"}
                       </button>
                     </div>
@@ -1627,49 +1976,57 @@
             `}
           </div>
 
-          <!-- Jadwal Global Shift Grup Operator (3 Kolom Ringkas) -->
-          <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
-            <div class="px-3.5 py-2.5 bg-[#fafafa] border-b border-slate-100 flex items-center justify-between">
-              <span class="text-xs font-extrabold text-slate-800">Jadwal Shift ${myShift} (${esc(u.group)})</span>
-              <div class="flex gap-1">
-                ${["Line A", "Line B", "Line C"].map(ln => `
-                  <button type="button" onclick="setFilter('sablonLineFilter','${ln}')"
-                    class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${state.sablonLineFilter === ln ? 'bg-[#0095f6] text-white' : 'bg-slate-100 text-slate-600'}">
-                    ${ln.replace("Line ", "")}
-                  </button>
+          <!-- Ringkasan Setoran Operator Hari Ini -->
+          ${myTodayLogs.length > 0 ? `
+            <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
+              <div class="px-3.5 py-2 bg-emerald-50/70 border-b border-emerald-100 flex items-center justify-between">
+                <span class="text-xs font-extrabold text-emerald-900">Setoran Anda Hari Ini (${myTodayLogs.length})</span>
+                <button type="button" onclick="switchTab('rekap')" class="text-[11px] font-extrabold text-[#0095f6]">Lihat Rekap →</button>
+              </div>
+              <div class="divide-y divide-slate-100">
+                ${myTodayLogs.map(l => `
+                  <div class="px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="font-extrabold text-slate-800">${esc(l.unitName || l.unitId)}</span>
+                        ${l.assemblyDiv ? `<span class="px-1.5 py-[0.5px] rounded bg-slate-800 text-white text-[8.5px] font-black">${esc(l.assemblyDiv)}</span>` : ""}
+                        <span class="font-black text-slate-900 uppercase truncate">${esc(l.item)}</span>
+                      </div>
+                      ${l.note ? `<div class="text-[10.5px] text-slate-500">Ket: ${esc(l.note)}</div>` : ""}
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      <div class="text-right">
+                        <div class="font-black text-emerald-600">${Number(l.ok || 0).toLocaleString("id-ID")} OK</div>
+                        <div class="text-[10px] font-bold text-rose-500">${Number(l.ng || 0).toLocaleString("id-ID")} NG</div>
+                      </div>
+                      ${l.date === getLocalTodayStr() ? `
+                        <button type="button" onclick="openEditLogModal('${escJsAttr(l.id)}')"
+                          class="px-2 py-1 rounded-lg bg-sky-50 text-[#0095f6] text-[10px] font-extrabold">
+                          Edit
+                        </button>
+                      ` : ""}
+                    </div>
+                  </div>
                 `).join("")}
               </div>
             </div>
-            <table class="w-full table-fixed border-collapse text-center text-[10px]">
-              <thead>
-                <tr class="bg-sky-50 text-[#0095f6] font-extrabold border-b border-slate-100">
-                  <th class="w-[18%] py-1.5 border-r border-slate-100">MESIN</th>
-                  <th class="w-[50%] py-1.5 border-r border-slate-100">ITEM & KETERANGAN</th>
-                  <th class="w-[32%] py-1.5">OPERATOR</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100">
-                ${sablonUnits.map(unit => {
-                  const sc = state.schedules[getScheduleDocId(state.date, "Sablon", myShift, unit.id)];
-                  const opObj = sc && sc.operatorId ? state.operators.find(o => o.id === sc.operatorId) : null;
-                  const opName = opObj ? opObj.name : (sc && sc.operatorNameRaw ? sc.operatorNameRaw : "-");
-                  const isMe = sc && sc.operatorId === u.id;
-                  return `
-                    <tr class="${isMe ? 'bg-sky-50/70' : ''}">
-                      <td class="py-2 px-1 border-r border-slate-100 font-black text-slate-800">${esc(unit.shortCode)}</td>
-                      <td class="py-2 px-1.5 border-r border-slate-100">
-                        ${sc && sc.item ? `
-                          <div class="font-extrabold text-slate-900 uppercase">${esc(sc.item)}</div>
-                          ${sc.instruction ? `<div class="text-[8.5px] font-bold text-rose-600">${esc(sc.instruction)}</div>` : ""}
-                          ${sc.note ? `<div class="text-[8px] font-semibold text-slate-500">${esc(sc.note)}</div>` : ""}
-                        ` : `<span class="text-slate-300">-</span>`}
-                      </td>
-                      <td class="py-2 px-1 font-bold ${isMe ? 'text-[#0095f6]' : 'text-slate-600'} truncate">${esc(opName)}</td>
-                    </tr>
-                  `;
-                }).join("")}
-              </tbody>
-            </table>
+          ` : ""}
+
+          <!-- Jadwal Global Shift (Tampilan 3 Kolom Sejajar Per Line) -->
+          <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
+            <div class="px-3.5 py-2.5 bg-[#fafafa] border-b border-slate-100 flex items-center justify-between gap-2">
+              <div class="space-y-0.5">
+                <div class="text-xs font-black text-slate-900">Jadwal Global Shift ${esc(myShift)} (${esc(u.group || "-")})</div>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="px-2 py-0.5 rounded bg-[#0095f6] text-white text-[9.5px] font-black">${esc(state.division)}</span>
+                  <span class="text-[10.5px] font-semibold text-slate-500">Koord: ${esc(rot.koordByShift[myShift] || "-")}</span>
+                </div>
+              </div>
+              <span class="px-2 py-0.5 rounded-full bg-sky-50 text-[#0095f6] text-[10px] font-extrabold shrink-0">
+                ${allDivUnits.length} Unit
+              </span>
+            </div>
+            ${globalGridHtml}
           </div>
         </div>
       `;
@@ -1691,7 +2048,6 @@
       const totalOk = filteredLogs.reduce((acc, l) => acc + Number(l.ok || 0), 0);
       const totalNg = filteredLogs.reduce((acc, l) => acc + Number(l.ng || 0), 0);
 
-      // Pengelompokan per individu operator
       const opGroupMap = new Map();
       filteredLogs.forEach(l => {
         const key = l.operatorId || l.operatorName || "UNKNOWN";
@@ -1793,7 +2149,7 @@
                 Semua Setoran (${filteredLogs.length})
               </button>
             </div>
-            <button type="button" onclick="openOutputModal('SBL-A01','PAGI','${esc(state.division)}')"
+            <button type="button" onclick="openOutputModal('','','${escJsAttr(state.division)}')"
               class="px-3.5 py-2.5 rounded-2xl ig-btn-primary text-xs font-extrabold shrink-0">
               + Input Hasil
             </button>
@@ -1804,7 +2160,6 @@
               Belum ada laporan hasil produksi pada filter tanggal/divisi ini.
             </div>
           ` : state.rekapSubTab === "operator" ? `
-            <!-- TAMPILAN PER OPERATOR -->
             <div class="space-y-2.5">
               ${operatorSummaries.map(opSum => {
                 const totalPct = opSum.hasAnyTarget ? Math.round(opSum.weightedPctSum) : null;
@@ -1865,16 +2220,18 @@
                               <div class="text-[10px] font-bold text-rose-500">
                                 ${Number(l.ng || 0).toLocaleString("id-ID")} NG ${rowPct !== null ? `• ${rowPct}%` : ""}
                               </div>
-                              ${!isOperator ? `
+                              ${(!isOperator || (l.operatorId === u.id && l.date === getLocalTodayStr())) ? `
                                 <div class="flex items-center gap-1 mt-0.5">
-                                  <button type="button" onclick="openEditLogModal('${esc(l.id)}')"
+                                  <button type="button" onclick="openEditLogModal('${escJsAttr(l.id)}')"
                                     class="px-2 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[10px] font-extrabold">
                                     Edit
                                   </button>
-                                  <button type="button" onclick="deleteOutputLog('${esc(l.id)}')"
-                                    class="px-2 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-extrabold">
-                                    Hapus
-                                  </button>
+                                  ${!isOperator ? `
+                                    <button type="button" onclick="deleteOutputLog('${escJsAttr(l.id)}')"
+                                      class="px-2 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-extrabold">
+                                      Hapus
+                                    </button>
+                                  ` : ""}
                                 </div>
                               ` : ""}
                             </div>
@@ -1887,7 +2244,6 @@
               }).join("")}
             </div>
           ` : `
-            <!-- TAMPILAN SEMUA SETORAN -->
             <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
               <div class="divide-y divide-slate-100">
                 ${filteredLogs.map(l => {
@@ -1923,16 +2279,18 @@
                             ${Number(l.ng || 0).toLocaleString("id-ID")} NG ${pct !== null ? `• ${pct}%` : ""}
                           </div>
                         </div>
-                        ${!isOperator ? `
+                        ${(!isOperator || (l.operatorId === u.id && l.date === getLocalTodayStr())) ? `
                           <div class="flex items-center gap-1">
-                            <button type="button" onclick="openEditLogModal('${esc(l.id)}')"
+                            <button type="button" onclick="openEditLogModal('${escJsAttr(l.id)}')"
                               class="px-2 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[10px] font-extrabold">
                               Edit
                             </button>
-                            <button type="button" onclick="deleteOutputLog('${esc(l.id)}')"
-                              class="px-2 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-extrabold">
-                              Hapus
-                            </button>
+                            ${!isOperator ? `
+                              <button type="button" onclick="deleteOutputLog('${escJsAttr(l.id)}')"
+                                class="px-2 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-extrabold">
+                                Hapus
+                              </button>
+                            ` : ""}
                           </div>
                         ` : ""}
                       </div>
@@ -1979,7 +2337,7 @@
           <div class="px-3.5 py-2 bg-[#fafafa] border-b border-slate-100 flex items-center justify-between text-xs font-extrabold text-slate-700">
             <span>${q ? `Hasil Pencarian (${list.length})` : `Daftar Anggota ${esc(state.masterGroupDropdown)} (${list.length})`}</span>
             ${!q ? `
-              <button type="button" onclick="toggleMasterGroupDropdown('${esc(state.masterGroupDropdown)}')"
+              <button type="button" onclick="toggleMasterGroupDropdown('${escJsAttr(state.masterGroupDropdown)}')"
                 class="text-[11px] font-bold text-[#0095f6]">
                 Tutup ▲
               </button>
@@ -1996,12 +2354,12 @@
                 </div>
                 ${isAdmin ? `
                   <div class="flex items-center gap-1.5 shrink-0">
-                    <button type="button" onclick="openEditOpModal('${esc(op.id)}')"
+                    <button type="button" onclick="openEditOpModal('${escJsAttr(op.id)}')"
                       class="px-2.5 py-1 rounded-lg bg-sky-50 text-[#0095f6] text-[10.5px] font-extrabold">
                       Edit
                     </button>
                     ${op.id !== "ADM-001" ? `
-                      <button type="button" onclick="deleteOperator('${esc(op.id)}')"
+                      <button type="button" onclick="deleteOperator('${escJsAttr(op.id)}')"
                         class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 text-[10.5px] font-extrabold">
                         ✕
                       </button>
@@ -2026,7 +2384,6 @@
 
       return `
         <div class="space-y-3">
-          <!-- Sub-tab Karyawan vs Target -->
           <div class="bg-white p-1 rounded-2xl border border-[#dbdbdb]/80 grid grid-cols-2 gap-1">
             <button type="button" onclick="setFilter('masterSubTab', 'karyawan')"
               class="py-2 rounded-xl text-xs font-extrabold transition ${state.masterSubTab === 'karyawan' ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
@@ -2071,7 +2428,6 @@
               </form>
             ` : ""}
 
-            <!-- Kotak Cari Karyawan (Live Filter Tanpa Tutup Keyboard) -->
             <div class="bg-white p-2.5 rounded-2xl border border-[#dbdbdb]/80">
               <input type="text" value="${esc(state.masterSearch)}"
                 oninput="handleMasterSearchInput(this.value)"
@@ -2080,7 +2436,6 @@
                 class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold focus:outline-none focus:border-[#0095f6]" />
             </div>
 
-            <!-- 1 Baris Horizontal: Grup A | Grup B | Grup C | Admin -->
             <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 grid grid-cols-4 divide-x divide-slate-200 overflow-hidden">
               ${groups.map(g => {
                 const count = state.operators.filter(o => (o.group || "GRUP A") === g.id).length;
@@ -2130,7 +2485,6 @@
               </form>
             ` : ""}
 
-            <!-- Filter Chip Divisi Perakitan (ALI | KK | ST | OK | CL) -->
             <div class="bg-white p-1.5 rounded-2xl border border-[#dbdbdb]/80 grid grid-cols-6 gap-1">
               ${["ALL", ...ASSEMBLY_DIVISIONS].map(code => `
                 <button type="button" onclick="setFilter('targetDivFilter', '${code}')"
@@ -2165,7 +2519,7 @@
                         <div class="flex items-center gap-2 shrink-0">
                           <span class="font-black text-[#0095f6]">${Number(t.qty || 0) > 0 ? `${Number(t.qty).toLocaleString("id-ID")} pcs` : "-"}</span>
                           ${isAdmin ? `
-                            <button type="button" onclick="deleteTarget('${esc(t.id)}')"
+                            <button type="button" onclick="deleteTarget('${escJsAttr(t.id)}')"
                               class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-bold">
                               ✕
                             </button>
@@ -2208,7 +2562,7 @@
           ${matchingItems.length > 0 ? `
             <div class="max-h-36 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white">
               ${matchingItems.map(it => `
-                <button type="button" onclick="selectCellMasterItem('${esc(it.assemblyDiv)}','${esc(it.item)}')"
+                <button type="button" onclick="selectCellMasterItem('${escJsAttr(it.assemblyDiv)}','${escJsAttr(it.item)}')"
                   class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-sky-50 transition">
                   <div class="flex items-center gap-1.5 min-w-0">
                     ${it.assemblyDiv ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-black shrink-0">${esc(it.assemblyDiv)}</span>` : ""}
@@ -2257,7 +2611,6 @@
               = Salin Kolom Sebelumnya (${esc(prevSrc.label)})
             </button>
 
-            <!-- PEMILIH ITEM & DIVISI PERAKITAN -->
             <div class="space-y-2 p-3 rounded-2xl bg-[#fafafa] border border-slate-200/80">
               <div class="flex items-center justify-between">
                 <label class="text-xs font-extrabold text-slate-700">Item & Divisi Perakitan</label>
@@ -2407,32 +2760,47 @@
       if (!state.inputModal) return "";
       const m = state.inputModal;
       const q = String(m.itemSearch || "").trim();
-      const matchingItems = q
+      let matchingItems = q
         ? getMasterItemsForDivision(m.division, m.assemblyDivFilter, q)
         : (m.assemblyDivFilter !== "ALL"
             ? getMasterItemsForDivision(m.division, m.assemblyDivFilter, "").slice(0, 8)
             : getRecentItemsForUnit(m.division, m.unitId, "ALL"));
 
-      if (matchingItems.length === 0) {
-        return `
-          <div class="text-[11px] text-slate-400 text-center py-2 bg-white rounded-xl border border-dashed border-slate-200">
-            ${q ? `Tidak ditemukan item "${esc(q.toUpperCase())}".` : "Pilih filter divisi perakitan atau ketik nama item."}
-          </div>
-        `;
+      if (!q && matchingItems.length === 0) {
+        matchingItems = getMasterItemsForDivision(m.division, "ALL", "").slice(0, 8);
       }
 
+      const exactExists = q && getMasterItemsForDivision(m.division, "ALL", "").some(
+        x => x.item === q.toUpperCase() && (m.assemblyDivFilter === "ALL" || x.assemblyDiv === m.assemblyDivFilter)
+      );
+
       return `
-        <div class="max-h-32 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white">
-          ${matchingItems.map(it => `
-            <button type="button" onclick="selectOutputMasterItem('${esc(it.assemblyDiv)}','${esc(it.item)}')"
-              class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-sky-50 transition">
-              <div class="flex items-center gap-1.5 min-w-0">
-                ${it.assemblyDiv ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-black shrink-0">${esc(it.assemblyDiv)}</span>` : ""}
-                <span class="text-xs font-extrabold text-slate-900 uppercase truncate">${esc(it.item)}</span>
-              </div>
-              <span class="px-2 py-0.5 rounded-md bg-sky-50 text-[#0095f6] text-[10px] font-extrabold shrink-0">Pilih</span>
+        <div class="space-y-1.5">
+          ${matchingItems.length > 0 ? `
+            <div class="max-h-32 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white">
+              ${matchingItems.map(it => `
+                <button type="button" onclick="selectOutputMasterItem('${escJsAttr(it.assemblyDiv)}','${escJsAttr(it.item)}')"
+                  class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-sky-50 transition">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    ${it.assemblyDiv ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-black shrink-0">${esc(it.assemblyDiv)}</span>` : ""}
+                    <span class="text-xs font-extrabold text-slate-900 uppercase truncate">${esc(it.item)}</span>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-md bg-sky-50 text-[#0095f6] text-[10px] font-extrabold shrink-0">Pilih</span>
+                </button>
+              `).join("")}
+            </div>
+          ` : `
+            <div class="text-[11px] text-slate-400 text-center py-2 bg-white rounded-xl border border-dashed border-slate-200">
+              ${q ? `Item "${esc(q.toUpperCase())}" belum ada di daftar target.` : "Pilih filter divisi perakitan atau ketik nama item."}
+            </div>
+          `}
+
+          ${q && !exactExists ? `
+            <button type="button" onclick="registerAndSelectOutputItem()"
+              class="w-full py-2 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-extrabold hover:bg-emerald-100 transition">
+              + Gunakan & Daftarkan "[${esc(m.assemblyDivFilter !== 'ALL' ? m.assemblyDivFilter : 'ALI')}] ${esc(q.toUpperCase())}"
             </button>
-          `).join("")}
+          ` : ""}
         </div>
       `;
     }
@@ -2530,7 +2898,12 @@
                     class="text-[10.5px] font-extrabold text-[#0095f6]">
                     Ganti Item / Pindah Barang
                   </button>
-                ` : ""}
+                ` : (m.item && m.showItemPicker ? `
+                  <button type="button" onclick="state.inputModal.showItemPicker = false; render();"
+                    class="text-[10.5px] font-extrabold text-slate-500">
+                    Batal Ganti
+                  </button>
+                ` : "")}
               </div>
 
               ${m.item && !m.showItemPicker ? `
@@ -2586,7 +2959,7 @@
                 ${REJECT_TYPE_TAGS.map(tag => {
                   const active = m.rejectType === tag;
                   return `
-                    <button type="button" onclick="toggleOutputRejectTag('${esc(tag)}')"
+                    <button type="button" onclick="toggleOutputRejectTag('${escJsAttr(tag)}')"
                       class="px-2.5 py-1 rounded-xl text-[10.5px] font-bold transition ${active ? 'bg-rose-600 text-white' : 'ig-btn-secondary'}">
                       ${esc(tag)}
                     </button>
@@ -2677,7 +3050,7 @@
       return `
         <div class="border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden bg-white">
           ${matches.map(u => `
-            <button type="button" onclick="selectLoginUser('${esc(u.id)}')"
+            <button type="button" onclick="selectLoginUser('${escJsAttr(u.id)}')"
               class="w-full px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-sky-50 transition">
               <div>
                 <div class="text-xs font-extrabold text-slate-900">${esc(u.name)}</div>
@@ -2831,6 +3204,10 @@
           snap.forEach(d => { map[d.id] = d.data(); });
           state.schedules = map;
           saveLocalBackup();
+          if (state.user && state.user.role === "Operator" && !state.initialSchedulesLoaded) {
+            state.initialSchedulesLoaded = true;
+            autoFocusOperatorDivision(true);
+          }
           if (state.user && !state.cellModal && !state.inputModal) render();
         });
 
@@ -2900,9 +3277,11 @@
     window.openOutputModal = openOutputModal;
     window.openEditLogModal = openEditLogModal;
     window.closeOutputModal = closeOutputModal;
+    window.scrollToOperatorUnitRow = scrollToOperatorUnitRow;
     window.setOutputAssemblyFilter = setOutputAssemblyFilter;
     window.handleOutputItemSearch = handleOutputItemSearch;
     window.selectOutputMasterItem = selectOutputMasterItem;
+    window.registerAndSelectOutputItem = registerAndSelectOutputItem;
     window.handleOutputModalDivChange = handleOutputModalDivChange;
     window.handleOutputModalUnitChange = handleOutputModalUnitChange;
     window.toggleOutputRejectTag = toggleOutputRejectTag;
@@ -2923,6 +3302,10 @@
       const clockEl = document.getElementById("liveClock");
       if (clockEl) clockEl.textContent = formatLiveDateTime();
     }, 1000);
+
+    if (state.user && state.user.role === "Operator") {
+      autoFocusOperatorDivision(true);
+    }
 
     render();
     initFirebase();
