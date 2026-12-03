@@ -4,6 +4,37 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>PRINTING - Manajemen Produksi</title>
+  <script>
+    // Diagnostik: tampilkan error langsung di layar (berguna di ponsel tanpa console)
+    (function () {
+      var errs = [];
+      function show() {
+        var el = document.getElementById("bootErr");
+        if (!el) {
+          el = document.createElement("pre");
+          el.id = "bootErr";
+          el.style.cssText = "position:fixed;left:8px;right:8px;top:8px;z-index:99999;background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;border-radius:12px;padding:10px;font:12px/1.4 monospace;white-space:pre-wrap;max-height:50vh;overflow:auto";
+          (document.body || document.documentElement).appendChild(el);
+        }
+        el.textContent = "Terjadi error:\n" + errs.join("\n---\n");
+      }
+      window.addEventListener("error", function (e) {
+        errs.push((e.message || "error") + (e.lineno ? " (baris " + e.lineno + ")" : ""));
+        show();
+      });
+      window.addEventListener("unhandledrejection", function (e) {
+        var r = e.reason;
+        errs.push("Promise: " + ((r && r.message) || r));
+        show();
+      });
+      setTimeout(function () {
+        if (document.getElementById("bootMsg")) {
+          errs.push("Aplikasi belum tampil setelah 4 detik: script utama tidak berjalan di lingkungan ini.");
+          show();
+        }
+      }, 4000);
+    })();
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <style>
@@ -39,9 +70,9 @@
   </style>
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app"><div id="bootMsg" style="padding:24px;text-align:center;font:600 14px sans-serif;color:#64748b">Memuat aplikasi…</div></div>
 
-  <script type="module">
+  <script>
     // Firebase dimuat dinamis di initFirebase() supaya aplikasi tetap tampil
     // (mode lokal) jika server Firebase tidak bisa dijangkau / diblokir.
     let fb = null;
@@ -3310,7 +3341,7 @@
     window.addTarget = addTarget;
     window.deleteTarget = deleteTarget;
     // PERBAIKAN: handler inline (oninput/onchange/onclick) memakai `state` dan `render()`.
-    // Di <script type="module"> keduanya tidak global, jadi harus diekspor.
+    // Agar aman di semua lingkungan, keduanya diekspor ke window.
     window.state = state;
     window.render = render;
 
