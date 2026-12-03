@@ -42,9 +42,9 @@
   <div id="app"></div>
 
   <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-    import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-    import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+    // Firebase dimuat dinamis di initFirebase() supaya aplikasi tetap tampil
+    // (mode lokal) jika server Firebase tidak bisa dijangkau / diblokir.
+    let fb = null;
 
     // --- KONFIGURASI FIREBASE ---
     const CUSTOM_FIREBASE_CONFIG = {
@@ -326,7 +326,7 @@
       saveLocalBackup();
       if (!db) return;
       try {
-        await setDoc(doc(db, colName, docId), payload, { merge: true });
+        await fb.setDoc(fb.doc(db, colName, docId), payload, { merge: true });
       } catch (err) {
         console.error("Firestore save error:", err);
       }
@@ -336,7 +336,7 @@
       saveLocalBackup();
       if (!db) return;
       try {
-        await deleteDoc(doc(db, colName, docId));
+        await fb.deleteDoc(fb.doc(db, colName, docId));
       } catch (err) {
         console.error("Firestore delete error:", err);
       }
@@ -3185,6 +3185,17 @@
     // --- INISIALISASI FIREBASE REAL-TIME ---
     async function initFirebase() {
       try {
+        const FB_BASE = "https://www.gstatic.com/firebasejs/10.12.2/";
+        const [appMod, authMod, fsMod] = await Promise.all([
+          import(FB_BASE + "firebase-app.js"),
+          import(FB_BASE + "firebase-auth.js"),
+          import(FB_BASE + "firebase-firestore.js")
+        ]);
+        const { initializeApp } = appMod;
+        const { getAuth, signInAnonymously } = authMod;
+        const { getFirestore, collection, onSnapshot } = fsMod;
+        fb = { doc: fsMod.doc, setDoc: fsMod.setDoc, deleteDoc: fsMod.deleteDoc };
+
         const app = initializeApp(CUSTOM_FIREBASE_CONFIG);
         const auth = getAuth(app);
         await signInAnonymously(auth);
@@ -3216,7 +3227,7 @@
           snap.forEach(d => { map[d.id] = d.data(); });
           state.machineSetups = map;
           saveLocalBackup();
-          if (state.user && !state.setupModal) render();
+          if (state.user && !state.cellModal && !state.setupModal) render();
         });
 
         onSnapshot(collection(db, "releases"), snap => {
@@ -3232,7 +3243,7 @@
           list.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
           state.logs = list;
           saveLocalBackup();
-          if (state.user && !state.inputModal) render();
+          if (state.user && !state.cellModal && !state.inputModal && !state.editOpModal) render();
         });
 
         onSnapshot(collection(db, "targets"), snap => {
@@ -3244,6 +3255,7 @@
         });
       } catch (err) {
         console.warn("Mode lokal aktif:", err);
+        showToast("Server tidak terhubung - data hanya tersimpan di perangkat ini", "error");
       }
     }
 
@@ -3297,6 +3309,10 @@
     window.deleteOperator = deleteOperator;
     window.addTarget = addTarget;
     window.deleteTarget = deleteTarget;
+    // PERBAIKAN: handler inline (oninput/onchange/onclick) memakai `state` dan `render()`.
+    // Di <script type="module"> keduanya tidak global, jadi harus diekspor.
+    window.state = state;
+    window.render = render;
 
     setInterval(() => {
       const clockEl = document.getElementById("liveClock");
