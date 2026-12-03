@@ -154,7 +154,7 @@
       id: `CS-POS-${String(i + 1).padStart(2, "0")}`,
       shortCode: `CS ${i + 1}`,
       name: `Pos Semprot ${i + 1}`,
-      line: i < 6 ? "Line 1" : "Line 2"
+      line: "Semprot"
     }));
 
     const ROTARI_MACHINES = [
@@ -165,6 +165,13 @@
     ];
 
     const ASSEMBLY_DIVISIONS = ["ALI", "KK", "ST", "OK", "CL"];
+
+    const MOVE_MACHINE_REASONS = [
+      "2 Tahapan Beda Mesin",
+      "Barang / Stok Habis",
+      "Mesin Kendala / Setup",
+      "Instruksi Koordinator"
+    ];
 
     function getAssemblyDivBadge(code, size = "xs") {
       const c = String(code || "").trim().toUpperCase();
@@ -365,7 +372,7 @@
       activeTab: "jadwal",
       date: getLocalTodayStr(),
       division: "Sablon",
-      sablonLineFilter: "Line A",
+      sablonLineFilter: "ALL",
       opLine: "",
       operatorManualDivOverride: false,
       initialSchedulesLoaded: false,
@@ -385,6 +392,7 @@
       cellModal: null,
       setupModal: null,
       inputModal: null,
+      moveMachineModal: null,
       editOpModal: null,
       editTargetModal: null,
       dbConnected: false
@@ -434,7 +442,7 @@
       const target = new Date(parts[0], (parts[1] || 1) - 1, parts[2] || 1);
       const dayIdx = target.getDay();
       const diffToMonday = dayIdx === 0 ? -6 : (1 - dayIdx);
-      const weekMonday = new Date(parts[0], (parts[1] || 1) - 1, (parts[2] || 1) + diffToMonday);
+      const weekMonday = new Date(parts[0], (parts[1] || 1) - 1, parts[2] || 1 + diffToMonday);
       const baseMonday = new Date(2026, 10, 30);
       const diffDays = Math.round((weekMonday - baseMonday) / 86400000);
       const weekNum = Math.floor(diffDays / 7);
@@ -831,8 +839,6 @@
         operatorId: existing.operatorId || "",
         assemblyDiv: existing.assemblyDiv || "",
         assemblyDivFilter: existing.assemblyDiv || "ALL",
-        itemSearch: "",
-        showItemPicker: !existing.item,
         item: existing.item || "",
         instruction: existing.instruction || "",
         note: existing.note || "",
@@ -849,34 +855,52 @@
     function setCellAssemblyFilter(code) {
       if (!state.cellModal) return;
       state.cellModal.assemblyDivFilter = code;
-      state.cellModal.showItemPicker = true;
+      if (code !== "ALL") {
+        state.cellModal.assemblyDiv = code;
+      }
       render();
     }
 
-    function handleCellItemSearch(val) {
+    function handleCellUnifiedItemInput(val) {
       if (!state.cellModal) return;
-      state.cellModal.itemSearch = val;
+      state.cellModal.item = String(val || "").toUpperCase();
       const listEl = document.getElementById("cellMasterItemList");
       if (listEl) {
         listEl.innerHTML = renderCellMasterItemListHtml();
       }
+      const clearBtn = document.getElementById("cellClearItemBtn");
+      if (clearBtn) {
+        if (state.cellModal.item.trim()) clearBtn.classList.remove("hidden");
+        else clearBtn.classList.add("hidden");
+      }
+    }
+
+    function clearCellItemInput() {
+      if (!state.cellModal) return;
+      state.cellModal.item = "";
+      render();
+      setTimeout(() => {
+        const inp = document.getElementById("cellUnifiedItemInput");
+        if (inp) inp.focus();
+      }, 20);
     }
 
     function selectCellMasterItem(assemblyDiv, itemName) {
       if (!state.cellModal) return;
       state.cellModal.assemblyDiv = assemblyDiv || "";
+      if (assemblyDiv) {
+        state.cellModal.assemblyDivFilter = assemblyDiv;
+      }
       state.cellModal.item = String(itemName || "").trim().toUpperCase();
-      state.cellModal.itemSearch = "";
-      state.cellModal.showItemPicker = false;
       render();
     }
 
     async function registerNewMasterItemFromCell() {
       if (!state.cellModal) return;
       const m = state.cellModal;
-      const rawName = String(m.itemSearch || "").trim().toUpperCase();
+      const rawName = String(m.item || "").trim().toUpperCase();
       if (!rawName) return;
-      const chosenDiv = m.assemblyDivFilter && m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : "ALI";
+      const chosenDiv = m.assemblyDiv || (m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : "ALI");
 
       const existing = state.targets.find(
         t => t.division === m.division &&
@@ -899,7 +923,7 @@
       }
 
       selectCellMasterItem(chosenDiv, rawName);
-      showToast(`[${chosenDiv}] ${rawName} didaftarkan & dipilih`, "success");
+      showToast(`[${chosenDiv}] ${rawName} disimpan ke master`, "success");
     }
 
     function copyPreviousColumnCell() {
@@ -915,8 +939,6 @@
       m.assemblyDiv = prevSc.assemblyDiv || "";
       m.assemblyDivFilter = prevSc.assemblyDiv || "ALL";
       m.item = prevSc.item || "";
-      m.itemSearch = "";
-      m.showItemPicker = !prevSc.item;
       m.instruction = prevSc.instruction || "";
       m.note = prevSc.note || "";
       m.status = prevSc.status || "Running";
@@ -951,15 +973,16 @@
       if (e) e.preventDefault();
       if (!state.cellModal) return;
       const m = state.cellModal;
-      const fallbackTyped = String(m.itemSearch || "").trim().toUpperCase();
-      const useTypedItem = m.showItemPicker && Boolean(fallbackTyped);
-      const cleanItem = String((useTypedItem ? fallbackTyped : (m.item || fallbackTyped)) || "").trim().toUpperCase();
+      const cleanItem = String(m.item || "").trim().toUpperCase();
       const cleanInst = String(m.instruction || "").trim();
       const cleanNote = String(m.note || "").trim();
       const opObj = state.operators.find(o => o.id === m.operatorId);
-      const resolvedAssemblyDiv = useTypedItem
-        ? (m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : (m.assemblyDiv || ""))
-        : (m.assemblyDiv || (cleanItem && m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : ""));
+      const matchedMaster = cleanItem
+        ? getMasterItemsForDivision(m.division, "ALL", "").find(x => x.item === cleanItem)
+        : null;
+      const resolvedAssemblyDiv = cleanItem
+        ? (m.assemblyDiv || (m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : (matchedMaster ? matchedMaster.assemblyDiv : "")))
+        : "";
 
       const payload = {
         date: m.date,
@@ -1085,6 +1108,150 @@
       showToast(`${toDelete.length} sel jadwal dikosongkan`);
     }
 
+    // --- TOOLS PINDAH MESIN (OPERATOR) ---
+    function openMoveMachineModal(fromUnitId, shift, division) {
+      if (!state.user) return;
+      const activeDiv = division || state.division || "Sablon";
+      const activeShift = shift || getOperatorShiftForDate(state.user, state.date);
+      const machines = getMachinesForDivision(activeDiv);
+      const fromUnit = machines.find(m => m.id === fromUnitId) || machines[0] || { id: fromUnitId, shortCode: fromUnitId, name: fromUnitId };
+      const fromDocId = getScheduleDocId(state.date, activeDiv, activeShift, fromUnit.id);
+      const fromSc = state.schedules[fromDocId] || {};
+
+      // Pilih mesin tujuan default (prioritas mesin kosong/belum beroperator selain mesin asal)
+      const candidates = machines.filter(m => m.id !== fromUnit.id);
+      const preferredTarget = candidates.find(m => {
+        const sc = state.schedules[getScheduleDocId(state.date, activeDiv, activeShift, m.id)];
+        return !sc || (!sc.operatorId && sc.status !== "OFF");
+      }) || candidates[0] || fromUnit;
+
+      const targetSc = state.schedules[getScheduleDocId(state.date, activeDiv, activeShift, preferredTarget.id)] || {};
+
+      state.moveMachineModal = {
+        shift: activeShift,
+        fromDivision: activeDiv,
+        fromUnitId: fromUnit.id,
+        fromUnitShort: fromUnit.shortCode || fromUnit.name,
+        fromItem: fromSc.item || "",
+        toDivision: activeDiv,
+        toUnitId: preferredTarget.id,
+        toAssemblyDiv: targetSc.assemblyDiv || fromSc.assemblyDiv || "",
+        toItem: targetSc.item || "",
+        reason: MOVE_MACHINE_REASONS[0],
+        extraNote: ""
+      };
+      render();
+    }
+
+    function closeMoveMachineModal() {
+      state.moveMachineModal = null;
+      render();
+    }
+
+    function handleMoveTargetDivChange(newDiv) {
+      if (!state.moveMachineModal) return;
+      const m = state.moveMachineModal;
+      m.toDivision = newDiv;
+      const machines = getMachinesForDivision(newDiv);
+      const firstUnit = machines.find(u => !(newDiv === m.fromDivision && u.id === m.fromUnitId)) || machines[0];
+      if (firstUnit) {
+        m.toUnitId = firstUnit.id;
+        const sc = state.schedules[getScheduleDocId(state.date, newDiv, m.shift, firstUnit.id)] || {};
+        m.toAssemblyDiv = sc.assemblyDiv || "";
+        m.toItem = sc.item || "";
+      }
+      render();
+    }
+
+    function handleMoveTargetUnitChange(newUnitId) {
+      if (!state.moveMachineModal) return;
+      const m = state.moveMachineModal;
+      m.toUnitId = newUnitId;
+      const sc = state.schedules[getScheduleDocId(state.date, m.toDivision, m.shift, newUnitId)] || {};
+      m.toAssemblyDiv = sc.assemblyDiv || "";
+      m.toItem = sc.item || "";
+      render();
+    }
+
+    function toggleMoveReason(reason) {
+      if (!state.moveMachineModal) return;
+      state.moveMachineModal.reason = reason;
+      render();
+    }
+
+    async function saveMoveMachine(e) {
+      if (e) e.preventDefault();
+      if (!state.moveMachineModal || !state.user) return;
+      const m = state.moveMachineModal;
+
+      if (m.fromDivision === m.toDivision && m.fromUnitId === m.toUnitId) {
+        showToast("Pilih mesin tujuan yang berbeda", "error");
+        return;
+      }
+
+      const toMachines = getMachinesForDivision(m.toDivision);
+      const toUnit = toMachines.find(u => u.id === m.toUnitId) || { id: m.toUnitId, shortCode: m.toUnitId, name: m.toUnitId };
+      const rot = getRotationInfo(state.date);
+      const group = rot.shiftToGroup[m.shift] || state.user.group || "GRUP A";
+
+      const reasonTxt = String(m.reason || "Pindah Mesin").trim();
+      const extraTxt = String(m.extraNote || "").trim();
+      const moveNote = `Pindah dari ${m.fromUnitShort}: ${reasonTxt}${extraTxt ? ` (${extraTxt})` : ""}`;
+
+      // 1. Update jadwal mesin tujuan agar langsung muncul di kartu tugas operator & matriks
+      const toDocId = getScheduleDocId(state.date, m.toDivision, m.shift, toUnit.id);
+      const existingToSc = state.schedules[toDocId] || {};
+      const finalToItem = String(m.toItem || existingToSc.item || m.fromItem || "").trim().toUpperCase();
+      const finalToAssemblyDiv = m.toAssemblyDiv || existingToSc.assemblyDiv || "";
+      const combinedToNote = existingToSc.note && !existingToSc.note.includes(moveNote)
+        ? `${existingToSc.note} • ${moveNote}`
+        : moveNote;
+
+      const toPayload = {
+        date: state.date,
+        division: m.toDivision,
+        shift: m.shift,
+        group: existingToSc.group || group,
+        unitId: toUnit.id,
+        unitName: toUnit.name,
+        operatorId: state.user.id,
+        operatorNameRaw: state.user.name,
+        assemblyDiv: finalToAssemblyDiv,
+        item: finalToItem,
+        instruction: existingToSc.instruction || "",
+        note: combinedToNote,
+        status: existingToSc.status && existingToSc.status !== "OFF" ? existingToSc.status : "Running",
+        released: true,
+        source: "web",
+        updatedAt: Date.now()
+      };
+
+      state.schedules[toDocId] = toPayload;
+      await persistDoc("schedules", toDocId, toPayload);
+
+      // 2. Tandai catatan pindah pada mesin asal (tanpa menghapus operator/item asal)
+      const fromDocId = getScheduleDocId(state.date, m.fromDivision, m.shift, m.fromUnitId);
+      const existingFromSc = state.schedules[fromDocId];
+      if (existingFromSc) {
+        const fromTag = `Pindah ke ${toUnit.shortCode || toUnit.id} (${reasonTxt})`;
+        const updatedFromNote = existingFromSc.note && !existingFromSc.note.includes(fromTag)
+          ? `${existingFromSc.note} • ${fromTag}`
+          : (existingFromSc.note || fromTag);
+        const fromPayload = {
+          ...existingFromSc,
+          note: updatedFromNote,
+          updatedAt: Date.now()
+        };
+        state.schedules[fromDocId] = fromPayload;
+        await persistDoc("schedules", fromDocId, fromPayload);
+      }
+
+      state.division = m.toDivision;
+      state.moveMachineModal = null;
+      render();
+      showToast(`Pindah ke ${toUnit.shortCode || toUnit.name} dicatat`, "success");
+    }
+
     // --- INPUT & EDIT HASIL PRODUKSI (OK / NG) ---
     function findOperatorTasksForDate(userObj, dateStr) {
       if (!userObj) return [];
@@ -1132,16 +1299,22 @@
 
     function openOutputModal(unitId, shift, divOverride) {
       const isOperator = state.user && state.user.role === "Operator";
-      const opTasks = isOperator ? findOperatorTasksForDate(state.user, state.date) : [];
-      const matchedOpTask = !unitId && opTasks.length > 0
-        ? (opTasks.find(t => !divOverride || t.division === divOverride) || opTasks[0])
-        : null;
+      let activeDiv = divOverride || state.division || "Sablon";
+      let activeShift = shift || (isOperator ? getOperatorShiftForDate(state.user, state.date) : "PAGI");
+      let chosenUnitId = unitId;
 
-      const activeDiv = matchedOpTask ? matchedOpTask.division : (divOverride || state.division || "Sablon");
+      if (!chosenUnitId && isOperator) {
+        const myTasks = findOperatorTasksForDate(state.user, state.date);
+        const preferred = myTasks.find(t => t.division === activeDiv) || myTasks[0];
+        if (preferred) {
+          activeDiv = preferred.division || activeDiv;
+          activeShift = preferred.shift || activeShift;
+          chosenUnitId = preferred.unitId;
+        }
+      }
+
       const machines = getMachinesForDivision(activeDiv);
-      const resolvedUnitId = unitId || (matchedOpTask ? matchedOpTask.unitId : "");
-      const unit = machines.find(m => m.id === resolvedUnitId) || machines[0] || { id: resolvedUnitId, name: resolvedUnitId };
-      const activeShift = shift || (matchedOpTask ? matchedOpTask.shift : (isOperator ? getOperatorShiftForDate(state.user, state.date) : "PAGI"));
+      const unit = machines.find(m => m.id === chosenUnitId) || machines[0] || { id: chosenUnitId || "SBL-A01", name: chosenUnitId || "Mesin 1" };
       const docId = getScheduleDocId(state.date, activeDiv, activeShift, unit.id);
       const sc = state.schedules[docId] || {};
       const targetOpId = isOperator ? state.user.id : (sc.operatorId || "");
@@ -1155,8 +1328,6 @@
         operatorId: targetOpId,
         assemblyDiv: sc.assemblyDiv || "",
         assemblyDivFilter: sc.assemblyDiv || "ALL",
-        itemSearch: "",
-        showItemPicker: !sc.item,
         item: sc.item || "",
         ok: "",
         ng: "",
@@ -1184,8 +1355,6 @@
         operatorId: log.operatorId || "",
         assemblyDiv: log.assemblyDiv || "",
         assemblyDivFilter: log.assemblyDiv || "ALL",
-        itemSearch: "",
-        showItemPicker: false,
         item: log.item || "",
         ok: String(log.ok ?? 0),
         ng: String(log.ng ?? 0),
@@ -1203,34 +1372,52 @@
     function setOutputAssemblyFilter(code) {
       if (!state.inputModal) return;
       state.inputModal.assemblyDivFilter = code;
-      state.inputModal.showItemPicker = true;
+      if (code !== "ALL") {
+        state.inputModal.assemblyDiv = code;
+      }
       render();
     }
 
-    function handleOutputItemSearch(val) {
+    function handleOutputUnifiedItemInput(val) {
       if (!state.inputModal) return;
-      state.inputModal.itemSearch = val;
+      state.inputModal.item = String(val || "").toUpperCase();
       const listEl = document.getElementById("outputMasterItemList");
       if (listEl) {
         listEl.innerHTML = renderOutputMasterItemListHtml();
       }
+      const clearBtn = document.getElementById("outputClearItemBtn");
+      if (clearBtn) {
+        if (state.inputModal.item.trim()) clearBtn.classList.remove("hidden");
+        else clearBtn.classList.add("hidden");
+      }
+    }
+
+    function clearOutputItemInput() {
+      if (!state.inputModal) return;
+      state.inputModal.item = "";
+      render();
+      setTimeout(() => {
+        const inp = document.getElementById("outputUnifiedItemInput");
+        if (inp) inp.focus();
+      }, 20);
     }
 
     function selectOutputMasterItem(assemblyDiv, itemName) {
       if (!state.inputModal) return;
       state.inputModal.assemblyDiv = assemblyDiv || "";
+      if (assemblyDiv) {
+        state.inputModal.assemblyDivFilter = assemblyDiv;
+      }
       state.inputModal.item = String(itemName || "").trim().toUpperCase();
-      state.inputModal.itemSearch = "";
-      state.inputModal.showItemPicker = false;
       render();
     }
 
     async function registerAndSelectOutputItem() {
       if (!state.inputModal) return;
       const m = state.inputModal;
-      const rawName = String(m.itemSearch || "").trim().toUpperCase();
+      const rawName = String(m.item || "").trim().toUpperCase();
       if (!rawName) return;
-      const chosenDiv = m.assemblyDivFilter && m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : "ALI";
+      const chosenDiv = m.assemblyDiv || (m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : "ALI");
 
       const existing = state.targets.find(
         t => t.division === m.division &&
@@ -1253,7 +1440,7 @@
       }
 
       selectOutputMasterItem(chosenDiv, rawName);
-      showToast(`[${chosenDiv}] ${rawName} dipilih`, "success");
+      showToast(`[${chosenDiv}] ${rawName} disimpan & dipilih`, "success");
     }
 
     function syncOutputModalScheduleAutoFill() {
@@ -1265,16 +1452,13 @@
         m.assemblyDiv = sc.assemblyDiv || "";
         m.assemblyDivFilter = sc.assemblyDiv || "ALL";
         m.item = sc.item;
-        m.itemSearch = "";
-        m.showItemPicker = false;
         m.note = sc.note || "";
       } else {
         m.assemblyDiv = "";
-        m.assemblyDivFilter = "ALL";
         m.item = "";
-        m.itemSearch = "";
-        m.showItemPicker = true;
-        m.note = "";
+      }
+      if (state.user && state.user.role !== "Operator" && sc && sc.operatorId) {
+        m.operatorId = sc.operatorId;
       }
     }
 
@@ -1282,15 +1466,7 @@
       if (!state.inputModal) return;
       state.inputModal.division = newDiv;
       const machines = getMachinesForDivision(newDiv);
-      const isOperator = state.user && state.user.role === "Operator";
-      const opTaskInDiv = isOperator
-        ? findOperatorTasksForDate(state.user, state.date).find(t => t.division === newDiv)
-        : null;
-      if (opTaskInDiv) {
-        const taskUnit = machines.find(u => u.id === opTaskInDiv.unitId);
-        state.inputModal.unitId = opTaskInDiv.unitId;
-        state.inputModal.unitName = taskUnit ? taskUnit.name : (opTaskInDiv.unitName || opTaskInDiv.unitId);
-      } else if (machines.length > 0) {
+      if (machines.length > 0) {
         state.inputModal.unitId = machines[0].id;
         state.inputModal.unitName = machines[0].name;
       }
@@ -1325,9 +1501,7 @@
       if (e) e.preventDefault();
       if (!state.inputModal || !state.user) return;
       const m = state.inputModal;
-      const typedFallback = String(m.itemSearch || "").trim().toUpperCase();
-      const useTypedItem = m.showItemPicker && Boolean(typedFallback);
-      const itemClean = String((useTypedItem ? typedFallback : (m.item || typedFallback)) || "").trim().toUpperCase();
+      const itemClean = String(m.item || "").trim().toUpperCase();
       if (!itemClean) {
         showToast("Pilih atau ketik nama item terlebih dahulu", "error");
         return;
@@ -1353,9 +1527,7 @@
       const isEdit = Boolean(m.editId);
       const existingLog = isEdit ? state.logs.find(l => l.id === m.editId) : null;
       const logId = isEdit ? m.editId : `LOG_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      const resolvedAssemblyDiv = useTypedItem
-        ? (m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : (m.assemblyDiv || ""))
-        : (m.assemblyDiv || (m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : ""));
+      const resolvedAssemblyDiv = m.assemblyDiv || (m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : "");
 
       const logObj = {
         id: logId,
@@ -1562,14 +1734,14 @@
     }
 
     function openEditTargetModal(tgtId) {
-      const tgt = state.targets.find(t => t.id === tgtId);
-      if (!tgt) return;
+      const t = state.targets.find(x => x.id === tgtId);
+      if (!t) return;
       state.editTargetModal = {
-        id: tgt.id,
-        division: tgt.division || "Sablon",
-        assemblyDiv: tgt.assemblyDiv || "ALI",
-        item: tgt.item || "",
-        qty: String(tgt.qty ?? 0)
+        id: t.id,
+        division: t.division || "Sablon",
+        assemblyDiv: t.assemblyDiv || "ALI",
+        item: t.item || "",
+        qty: String(t.qty ?? 0)
       };
       render();
     }
@@ -1583,40 +1755,20 @@
       if (e) e.preventDefault();
       if (!state.editTargetModal) return;
       const m = state.editTargetModal;
-      const cleanItem = String(m.item || "").trim().toUpperCase();
-      if (!cleanItem) {
+      const itemClean = String(m.item || "").trim().toUpperCase();
+      if (!itemClean) {
         showToast("Nama item tidak boleh kosong", "error");
         return;
       }
-
       const payload = {
         id: m.id,
         division: m.division,
         assemblyDiv: m.assemblyDiv,
-        item: cleanItem,
+        item: itemClean,
         qty: Math.max(0, Number(m.qty || 0)),
         updatedAt: Date.now()
       };
-
-      const duplicate = state.targets.find(
-        t => t.id !== m.id &&
-          t.division === payload.division &&
-          (t.assemblyDiv || "ALI") === payload.assemblyDiv &&
-          String(t.item || "").trim().toUpperCase() === payload.item
-      );
-
-      if (duplicate) {
-        Object.assign(duplicate, { ...payload, id: duplicate.id });
-        state.targets = state.targets.filter(t => t.id !== m.id);
-        state.editTargetModal = null;
-        render();
-        await persistDoc("targets", duplicate.id, { ...payload, id: duplicate.id });
-        await removeDocFromDb("targets", m.id);
-        showToast(`[${payload.assemblyDiv}] ${payload.item} diperbarui`, "success");
-        return;
-      }
-
-      const idx = state.targets.findIndex(t => t.id === m.id);
+      const idx = state.targets.findIndex(x => x.id === m.id);
       if (idx >= 0) state.targets[idx] = payload;
       state.editTargetModal = null;
       render();
@@ -1762,10 +1914,10 @@
       }
 
       const lineFilters = [
+        { id: "ALL", label: `Semua (${SABLON_MACHINES.length})` },
         { id: "Line A", label: "Line A" },
         { id: "Line B", label: "Line B" },
-        { id: "Line C", label: "Line C" },
-        { id: "ALL", label: `Semua (${SABLON_MACHINES.length})` }
+        { id: "Line C", label: "Line C" }
       ];
 
       let lastLineHeader = "";
@@ -1787,7 +1939,7 @@
               class="w-9 h-9 rounded-xl ig-btn-secondary font-black text-sm flex items-center justify-center">▶</button>
           </div>
 
-          <!-- Filter Line Sablon -->
+          <!-- Filter Line Sablon (Semua - Line A - Line B - Line C) -->
           ${state.division === "Sablon" ? `
             <div class="bg-white p-1 rounded-2xl border border-[#dbdbdb]/80 grid grid-cols-4 gap-1">
               ${lineFilters.map(lf => `
@@ -1819,7 +1971,7 @@
                 ${machines.map(unit => {
                   const setupDoc = state.machineSetups[getSetupDocId(state.division, unit.id)];
                   let lineDivider = "";
-                  if (((state.division === "Sablon" && state.sablonLineFilter === "ALL") || state.division === "Cat Semprot") && unit.line !== lastLineHeader) {
+                  if (state.division === "Sablon" && state.sablonLineFilter === "ALL" && unit.line !== lastLineHeader) {
                     lastLineHeader = unit.line;
                     lineDivider = `
                       <tr class="bg-slate-100">
@@ -1981,12 +2133,16 @@
           </div>
           <div class="px-3.5 pb-3.5 flex gap-2">
             <button type="button" onclick="openOutputModal('${escJsAttr(sc.unitId)}','${escJsAttr(sc.shift)}','${escJsAttr(sc.division)}')"
-              class="flex-1 py-3 rounded-xl ig-btn-primary text-sm font-extrabold">
+              class="flex-1 py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold">
               ${logsForUnit.length > 0 ? "+ Tambah Setoran" : "Input Hasil"}
+            </button>
+            <button type="button" onclick="openMoveMachineModal('${escJsAttr(sc.unitId)}','${escJsAttr(sc.shift)}','${escJsAttr(sc.division)}')"
+              class="px-3 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-extrabold">
+              ⇄ Pindah Mesin
             </button>
             ${sc.division === state.division ? `
               <button type="button" onclick="scrollToOperatorUnitRow('${escJsAttr(sc.unitId)}')"
-                class="px-3.5 py-3 rounded-xl ig-btn-secondary text-xs font-extrabold">Lihat jadwal</button>` : ""}
+                class="px-2.5 py-2.5 rounded-xl ig-btn-secondary text-xs font-extrabold">Lihat</button>` : ""}
           </div>
         </article>
       `;
@@ -1999,7 +2155,6 @@
       const myTasks = findOperatorTasksForDate(u, state.date);
       const myLogs = state.logs.filter(l => l.date === state.date && l.operatorId === u.id);
       const units = getMachinesForDivision(state.division);
-      const defaultUnitId = units[0] ? units[0].id : "SBL-A01";
       const shiftLabel = { PAGI: "☀️ Pagi", SIANG: "🌤️ Siang", MALAM: "🌙 Malam" }[myShift] || myShift;
       const today = getLocalTodayStr();
       const isToday = state.date === today;
@@ -2011,7 +2166,7 @@
       const lineUnits = units.filter(x => x.line === activeLine);
       const isMine = (unit) => isMyScheduleCell(state.schedules[getScheduleDocId(state.date, state.division, myShift, unit.id)], u, uNameLower);
 
-      const manualBtn = `openOutputModal('${escJsAttr(defaultUnitId)}','${escJsAttr(myShift)}','${escJsAttr(state.division)}')`;
+      const manualBtn = `openOutputModal('','${escJsAttr(myShift)}','${escJsAttr(state.division)}')`;
 
       return `
         <div class="space-y-4">
@@ -2599,11 +2754,11 @@
       `;
     }
 
-    // --- MODAL EDIT JADWAL SEL MESIN ---
+    // --- MODAL EDIT JADWAL SEL MESIN (ITEM & DIVISI TERPADU) ---
     function renderCellMasterItemListHtml() {
       if (!state.cellModal) return "";
       const m = state.cellModal;
-      const q = String(m.itemSearch || "").trim();
+      const q = String(m.item || "").trim();
       const matchingItems = q
         ? getMasterItemsForDivision(m.division, m.assemblyDivFilter, q)
         : (m.assemblyDivFilter !== "ALL"
@@ -2615,36 +2770,35 @@
       );
 
       return `
-        <div class="space-y-1">
-          ${!q ? `
-            <div class="text-[10px] font-bold text-slate-400 px-1">
-              ${m.assemblyDivFilter !== "ALL" ? `Daftar Item Divisi ${esc(m.assemblyDivFilter)}:` : "Riwayat Item Mesin Ini (atau ketik untuk mencari):"}
-            </div>
-          ` : ""}
-
+        <div class="space-y-1.5">
           ${matchingItems.length > 0 ? `
-            <div class="max-h-36 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white">
-              ${matchingItems.map(it => `
-                <button type="button" onclick="selectCellMasterItem('${escJsAttr(it.assemblyDiv)}','${escJsAttr(it.item)}')"
-                  class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-sky-50 transition">
-                  <div class="flex items-center gap-1.5 min-w-0">
-                    ${it.assemblyDiv ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-black shrink-0">${esc(it.assemblyDiv)}</span>` : ""}
-                    <span class="text-xs font-extrabold text-slate-900 uppercase truncate">${esc(it.item)}</span>
-                  </div>
-                  <span class="px-2 py-0.5 rounded-md bg-sky-50 text-[#0095f6] text-[10px] font-extrabold shrink-0">Pilih</span>
-                </button>
-              `).join("")}
+            <div class="max-h-32 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white">
+              ${matchingItems.map(it => {
+                const isSelected = it.item === q.toUpperCase() && (!it.assemblyDiv || it.assemblyDiv === m.assemblyDiv);
+                return `
+                  <button type="button" onclick="selectCellMasterItem('${escJsAttr(it.assemblyDiv)}','${escJsAttr(it.item)}')"
+                    class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left transition ${isSelected ? 'bg-sky-50/90' : 'hover:bg-sky-50'}">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      ${it.assemblyDiv ? getAssemblyDivBadge(it.assemblyDiv, "sm") : ""}
+                      <span class="text-xs font-extrabold text-slate-900 uppercase truncate">${esc(it.item)}</span>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-md ${isSelected ? 'bg-emerald-100 text-emerald-700' : 'bg-sky-50 text-[#0095f6]'} text-[10px] font-extrabold shrink-0">
+                      ${isSelected ? '✓ Aktif' : 'Pilih'}
+                    </span>
+                  </button>
+                `;
+              }).join("")}
             </div>
           ` : `
-            <div class="text-[11px] text-slate-400 text-center py-2 bg-[#fafafa] rounded-xl border border-dashed border-slate-200">
-              ${q ? `Item "${esc(q.toUpperCase())}" belum terdaftar di master.` : "Ketik 2–3 huruf nama item untuk mencari dari database."}
+            <div class="text-[11px] text-slate-400 text-center py-2 bg-white rounded-xl border border-dashed border-slate-200">
+              ${q ? `Item "${esc(q.toUpperCase())}" baru (langsung tersimpan saat klik Simpan Jadwal).` : "Pilih divisi perakitan atau ketik nama item di atas."}
             </div>
           `}
 
           ${q && !exactExists ? `
             <button type="button" onclick="registerNewMasterItemFromCell()"
-              class="w-full py-2 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-extrabold hover:bg-emerald-100 transition">
-              + Daftarkan & Pilih "[${esc(m.assemblyDivFilter !== 'ALL' ? m.assemblyDivFilter : 'ALI')}] ${esc(q.toUpperCase())}"
+              class="w-full py-1.5 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-extrabold hover:bg-emerald-100 transition">
+              + Simpan ke Master "[${esc(m.assemblyDiv || (m.assemblyDivFilter !== 'ALL' ? m.assemblyDivFilter : 'ALI'))}] ${esc(q.toUpperCase())}"
             </button>
           ` : ""}
         </div>
@@ -2657,6 +2811,7 @@
       const availableOps = getEligibleOperatorsForShift(m.date, m.shift, false, m.operatorId);
       const totalGroupOps = getEligibleOperatorsForShift(m.date, m.shift, true).length;
       const prevSrc = getPreviousShiftSource(m.date, m.division, m.shift, m.unitId);
+      const activeDivCode = m.assemblyDiv || (m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : "ALL");
 
       return `
         <div class="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-3 pt-6 overflow-y-auto">
@@ -2676,43 +2831,39 @@
 
             <div class="space-y-2 p-3 rounded-2xl bg-[#fafafa] border border-slate-200/80">
               <div class="flex items-center justify-between">
-                <label class="text-xs font-extrabold text-slate-700">Item & Divisi Perakitan</label>
-                ${m.item && !m.showItemPicker ? `
-                  <button type="button" onclick="state.cellModal.showItemPicker = true; render();"
-                    class="text-[11px] font-extrabold text-[#0095f6]">
-                    Ganti Item
-                  </button>
-                ` : ""}
+                <label class="text-xs font-extrabold text-slate-700">Divisi Perakitan & Nama Item</label>
+                ${m.assemblyDiv ? `<span class="text-[10px] font-extrabold text-slate-500">Div: ${esc(m.assemblyDiv)}</span>` : ""}
               </div>
 
-              ${m.item && !m.showItemPicker ? `
-                <div class="px-3 py-2 rounded-xl bg-white border border-sky-200 flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-1.5 min-w-0">
-                    ${m.assemblyDiv ? `<span class="px-2 py-0.5 rounded bg-slate-800 text-white text-[10px] font-black shrink-0">${esc(m.assemblyDiv)}</span>` : ""}
-                    <span class="text-sm font-black text-slate-900 uppercase truncate">${esc(m.item)}</span>
-                  </div>
-                  <span class="text-[10px] font-bold text-emerald-600 shrink-0">✓ Terpilih</span>
-                </div>
-              ` : `
-                <div class="grid grid-cols-6 gap-1">
-                  ${["ALL", ...ASSEMBLY_DIVISIONS].map(code => `
+              <div class="grid grid-cols-6 gap-1">
+                ${["ALL", ...ASSEMBLY_DIVISIONS].map(code => {
+                  const isSelected = code === "ALL"
+                    ? (m.assemblyDivFilter === "ALL" && !m.assemblyDiv)
+                    : (activeDivCode === code);
+                  return `
                     <button type="button" onclick="setCellAssemblyFilter('${code}')"
-                      class="py-1 rounded-lg text-[10.5px] font-extrabold transition ${m.assemblyDivFilter === code ? 'bg-[#0095f6] text-white' : 'bg-white border border-slate-200 text-slate-600'}">
+                      class="py-1.5 rounded-lg text-[10.5px] font-extrabold transition ${isSelected ? 'bg-[#0095f6] text-white' : 'bg-white border border-slate-200 text-slate-600'}">
                       ${code === "ALL" ? "Semua" : code}
                     </button>
-                  `).join("")}
-                </div>
+                  `;
+                }).join("")}
+              </div>
 
-                <input type="text" value="${esc(m.itemSearch)}"
-                  oninput="handleCellItemSearch(this.value)"
+              <div class="relative flex items-center">
+                <input id="cellUnifiedItemInput" type="text" value="${esc(m.item)}"
+                  oninput="handleCellUnifiedItemInput(this.value)"
                   autocomplete="off"
-                  placeholder="🔍 Ketik 2-3 huruf nama item..."
-                  class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold uppercase focus:outline-none focus:border-[#0095f6]" />
+                  placeholder="Ketik / cari nama item..."
+                  class="w-full pl-3 pr-9 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-black uppercase focus:outline-none focus:border-[#0095f6]" />
+                <button id="cellClearItemBtn" type="button" onclick="clearCellItemInput()"
+                  class="${m.item ? '' : 'hidden'} absolute right-2 w-6 h-6 rounded-full bg-slate-200 text-slate-700 text-xs font-black flex items-center justify-center">
+                  ✕
+                </button>
+              </div>
 
-                <div id="cellMasterItemList">
-                  ${renderCellMasterItemListHtml()}
-                </div>
-              `}
+              <div id="cellMasterItemList">
+                ${renderCellMasterItemListHtml()}
+              </div>
             </div>
 
             <div>
@@ -2818,11 +2969,98 @@
       `;
     }
 
+    // --- MODAL TOOLS PINDAH MESIN (OPERATOR) ---
+    function renderMoveMachineModal() {
+      if (!state.moveMachineModal) return "";
+      const m = state.moveMachineModal;
+      const toMachines = getMachinesForDivision(m.toDivision);
+
+      return `
+        <div class="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-3 pt-6 overflow-y-auto">
+          <form onsubmit="saveMoveMachine(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <div class="text-xs font-bold text-amber-600">Tools Operator • Shift ${esc(m.shift)}</div>
+                <h3 class="font-extrabold text-base text-slate-900">⇄ Pindah Mesin Kerja</h3>
+              </div>
+              <button type="button" onclick="closeMoveMachineModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
+            </div>
+
+            <div class="px-3.5 py-2.5 rounded-2xl bg-slate-100 flex items-center justify-between gap-2 text-xs">
+              <div>
+                <div class="text-[10px] font-bold text-slate-500">Dari Mesin Asal</div>
+                <div class="font-black text-slate-900">${esc(m.fromUnitShort)} (${esc(m.fromDivision)})</div>
+              </div>
+              ${m.fromItem ? `<span class="px-2 py-0.5 rounded-lg bg-white text-slate-800 font-extrabold uppercase truncate max-w-[55%]">${esc(m.fromItem)}</span>` : ""}
+            </div>
+
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label class="block text-[10.5px] font-bold text-slate-500 mb-1">Divisi Tujuan</label>
+                <select onchange="handleMoveTargetDivChange(this.value)"
+                  class="w-full px-2.5 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                  <option value="Sablon" ${m.toDivision === "Sablon" ? "selected" : ""}>Sablon</option>
+                  <option value="Cat Semprot" ${m.toDivision === "Cat Semprot" ? "selected" : ""}>Cat Semprot</option>
+                  <option value="ROTARI" ${m.toDivision === "ROTARI" ? "selected" : ""}>ROTARI</option>
+                </select>
+              </div>
+              <div class="col-span-2">
+                <label class="block text-[10.5px] font-bold text-slate-500 mb-1">Pindah ke Mesin / Pos</label>
+                <select onchange="handleMoveTargetUnitChange(this.value)"
+                  class="w-full px-3 py-2.5 rounded-xl border border-sky-200 bg-sky-50/40 text-xs font-black">
+                  ${toMachines.map(u => {
+                    const sc = state.schedules[getScheduleDocId(state.date, m.toDivision, m.shift, u.id)];
+                    const info = sc && sc.item ? ` — ${sc.item}` : " (Kosong)";
+                    return `<option value="${esc(u.id)}" ${m.toUnitId === u.id ? "selected" : ""}>${esc(u.shortCode)}${esc(info)}</option>`;
+                  }).join("")}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Item di Mesin Tujuan</label>
+              <input type="text" value="${esc(m.toItem)}"
+                oninput="state.moveMachineModal.toItem = this.value.toUpperCase()"
+                placeholder="Otomatis dari jadwal mesin / ketik item..."
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-black uppercase" />
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Alasan Pindah Mesin</label>
+              <div class="grid grid-cols-2 gap-1.5">
+                ${MOVE_MACHINE_REASONS.map(r => {
+                  const active = m.reason === r;
+                  return `
+                    <button type="button" onclick="toggleMoveReason('${escJsAttr(r)}')"
+                      class="px-2.5 py-2 rounded-xl text-[11px] font-extrabold text-left transition ${active ? 'bg-amber-500 text-white' : 'ig-btn-secondary'}">
+                      ${esc(r)}
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Keterangan Tambahan (Opsional)</label>
+              <input type="text" value="${esc(m.extraNote)}"
+                oninput="state.moveMachineModal.extraNote = this.value"
+                placeholder="Mis. Lanjut tahap 2 / sisi bawah / stok habis..."
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-semibold" />
+            </div>
+
+            <button type="submit" class="w-full py-3 rounded-xl ig-btn-primary text-xs font-extrabold">
+              Simpan Pindah Mesin
+            </button>
+          </form>
+        </div>
+      `;
+    }
+
     // --- MODAL INPUT & EDIT HASIL PRODUKSI ---
     function renderOutputMasterItemListHtml() {
       if (!state.inputModal) return "";
       const m = state.inputModal;
-      const q = String(m.itemSearch || "").trim();
+      const q = String(m.item || "").trim();
       let matchingItems = q
         ? getMasterItemsForDivision(m.division, m.assemblyDivFilter, q)
         : (m.assemblyDivFilter !== "ALL"
@@ -2840,28 +3078,33 @@
       return `
         <div class="space-y-1.5">
           ${matchingItems.length > 0 ? `
-            <div class="max-h-32 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white">
-              ${matchingItems.map(it => `
-                <button type="button" onclick="selectOutputMasterItem('${escJsAttr(it.assemblyDiv)}','${escJsAttr(it.item)}')"
-                  class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-sky-50 transition">
-                  <div class="flex items-center gap-1.5 min-w-0">
-                    ${it.assemblyDiv ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-black shrink-0">${esc(it.assemblyDiv)}</span>` : ""}
-                    <span class="text-xs font-extrabold text-slate-900 uppercase truncate">${esc(it.item)}</span>
-                  </div>
-                  <span class="px-2 py-0.5 rounded-md bg-sky-50 text-[#0095f6] text-[10px] font-extrabold shrink-0">Pilih</span>
-                </button>
-              `).join("")}
+            <div class="max-h-28 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white">
+              ${matchingItems.map(it => {
+                const isSelected = it.item === q.toUpperCase() && (!it.assemblyDiv || it.assemblyDiv === m.assemblyDiv);
+                return `
+                  <button type="button" onclick="selectOutputMasterItem('${escJsAttr(it.assemblyDiv)}','${escJsAttr(it.item)}')"
+                    class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left transition ${isSelected ? 'bg-sky-50/90' : 'hover:bg-sky-50'}">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      ${it.assemblyDiv ? getAssemblyDivBadge(it.assemblyDiv, "sm") : ""}
+                      <span class="text-xs font-extrabold text-slate-900 uppercase truncate">${esc(it.item)}</span>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-md ${isSelected ? 'bg-emerald-100 text-emerald-700' : 'bg-sky-50 text-[#0095f6]'} text-[10px] font-extrabold shrink-0">
+                      ${isSelected ? '✓ Aktif' : 'Pilih'}
+                    </span>
+                  </button>
+                `;
+              }).join("")}
             </div>
           ` : `
             <div class="text-[11px] text-slate-400 text-center py-2 bg-white rounded-xl border border-dashed border-slate-200">
-              ${q ? `Item "${esc(q.toUpperCase())}" belum ada di daftar target.` : "Pilih filter divisi perakitan atau ketik nama item."}
+              ${q ? `Item "${esc(q.toUpperCase())}" baru (langsung tersimpan saat setor).` : "Pilih filter divisi perakitan atau ketik nama item."}
             </div>
           `}
 
           ${q && !exactExists ? `
             <button type="button" onclick="registerAndSelectOutputItem()"
-              class="w-full py-2 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-extrabold hover:bg-emerald-100 transition">
-              + Gunakan & Daftarkan "[${esc(m.assemblyDivFilter !== 'ALL' ? m.assemblyDivFilter : 'ALI')}] ${esc(q.toUpperCase())}"
+              class="w-full py-1.5 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-extrabold hover:bg-emerald-100 transition">
+              + Daftarkan "[${esc(m.assemblyDiv || (m.assemblyDivFilter !== 'ALL' ? m.assemblyDivFilter : 'ALI'))}] ${esc(q.toUpperCase())}"
             </button>
           ` : ""}
         </div>
@@ -2880,6 +3123,7 @@
         .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
 
       const matchedTarget = findTargetForLog(m.division, m.item);
+      const activeDivCode = m.assemblyDiv || (m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : "ALL");
 
       return `
         <div class="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-3 pt-6 overflow-y-auto">
@@ -2955,50 +3199,43 @@
 
             <div class="space-y-2 p-3 rounded-2xl bg-[#fafafa] border border-slate-200/80">
               <div class="flex items-center justify-between">
-                <label class="text-xs font-extrabold text-slate-700">Item & Divisi Perakitan</label>
-                ${m.item && !m.showItemPicker ? `
-                  <button type="button" onclick="state.inputModal.showItemPicker = true; render();"
-                    class="text-[10.5px] font-extrabold text-[#0095f6]">
-                    Ganti Item / Pindah Barang
-                  </button>
-                ` : (m.item && m.showItemPicker ? `
-                  <button type="button" onclick="state.inputModal.showItemPicker = false; render();"
-                    class="text-[10.5px] font-extrabold text-slate-500">
-                    Batal Ganti
-                  </button>
-                ` : "")}
+                <label class="text-xs font-extrabold text-slate-700">Divisi Perakitan & Nama Item</label>
+                ${matchedTarget && Number(matchedTarget.qty) > 0 ? `
+                  <span class="text-[10px] font-extrabold text-[#0095f6] bg-sky-50 px-2 py-0.5 rounded-full">
+                    Target: ${Number(matchedTarget.qty).toLocaleString("id-ID")}
+                  </span>
+                ` : ""}
               </div>
 
-              ${m.item && !m.showItemPicker ? `
-                <div class="px-3 py-2 rounded-xl bg-white border border-sky-200 flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-1.5 min-w-0">
-                    ${m.assemblyDiv ? `<span class="px-2 py-0.5 rounded bg-slate-800 text-white text-[10px] font-black shrink-0">${esc(m.assemblyDiv)}</span>` : ""}
-                    <span class="text-sm font-black text-slate-900 uppercase truncate">${esc(m.item)}</span>
-                  </div>
-                  ${matchedTarget && Number(matchedTarget.qty) > 0 ? `
-                    <span class="text-[10px] font-extrabold text-[#0095f6] bg-sky-50 px-2 py-0.5 rounded-full shrink-0">
-                      Target: ${Number(matchedTarget.qty).toLocaleString("id-ID")}
-                    </span>
-                  ` : ""}
-                </div>
-              ` : `
-                <div class="grid grid-cols-6 gap-1">
-                  ${["ALL", ...ASSEMBLY_DIVISIONS].map(code => `
+              <div class="grid grid-cols-6 gap-1">
+                ${["ALL", ...ASSEMBLY_DIVISIONS].map(code => {
+                  const isSelected = code === "ALL"
+                    ? (m.assemblyDivFilter === "ALL" && !m.assemblyDiv)
+                    : (activeDivCode === code);
+                  return `
                     <button type="button" onclick="setOutputAssemblyFilter('${code}')"
-                      class="py-1 rounded-lg text-[10.5px] font-extrabold transition ${m.assemblyDivFilter === code ? 'bg-[#0095f6] text-white' : 'bg-white border border-slate-200 text-slate-600'}">
+                      class="py-1.5 rounded-lg text-[10.5px] font-extrabold transition ${isSelected ? 'bg-[#0095f6] text-white' : 'bg-white border border-slate-200 text-slate-600'}">
                       ${code === "ALL" ? "Semua" : code}
                     </button>
-                  `).join("")}
-                </div>
-                <input type="text" value="${esc(m.itemSearch)}"
-                  oninput="handleOutputItemSearch(this.value)"
+                  `;
+                }).join("")}
+              </div>
+
+              <div class="relative flex items-center">
+                <input id="outputUnifiedItemInput" type="text" value="${esc(m.item)}"
+                  oninput="handleOutputUnifiedItemInput(this.value)"
                   autocomplete="off"
-                  placeholder="🔍 Ketik 2-3 huruf nama item..."
-                  class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold uppercase focus:outline-none focus:border-[#0095f6]" />
-                <div id="outputMasterItemList">
-                  ${renderOutputMasterItemListHtml()}
-                </div>
-              `}
+                  placeholder="Ketik / cari nama item..."
+                  class="w-full pl-3 pr-9 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-black uppercase focus:outline-none focus:border-[#0095f6]" />
+                <button id="outputClearItemBtn" type="button" onclick="clearOutputItemInput()"
+                  class="${m.item ? '' : 'hidden'} absolute right-2 w-6 h-6 rounded-full bg-slate-200 text-slate-700 text-xs font-black flex items-center justify-center">
+                  ✕
+                </button>
+              </div>
+
+              <div id="outputMasterItemList">
+                ${renderOutputMasterItemListHtml()}
+              </div>
             </div>
 
             <div class="grid grid-cols-2 gap-2.5">
@@ -3289,6 +3526,7 @@
         ${renderBottomNav()}
         ${renderCellModal()}
         ${renderSetupModal()}
+        ${renderMoveMachineModal()}
         ${renderModal()}
         ${renderEditOpModal()}
         ${renderEditTargetModal()}
@@ -3333,7 +3571,7 @@
             state.initialSchedulesLoaded = true;
             autoFocusOperatorDivision(true);
           }
-          if (state.user && !state.cellModal && !state.inputModal) render();
+          if (state.user && !state.cellModal && !state.inputModal && !state.moveMachineModal) render();
         });
 
         onSnapshot(collection(db, "machine_setups"), snap => {
@@ -3387,7 +3625,8 @@
     window.openCellModal = openCellModal;
     window.closeCellModal = closeCellModal;
     window.setCellAssemblyFilter = setCellAssemblyFilter;
-    window.handleCellItemSearch = handleCellItemSearch;
+    window.handleCellUnifiedItemInput = handleCellUnifiedItemInput;
+    window.clearCellItemInput = clearCellItemInput;
     window.selectCellMasterItem = selectCellMasterItem;
     window.registerNewMasterItemFromCell = registerNewMasterItemFromCell;
     window.copyPreviousColumnCell = copyPreviousColumnCell;
@@ -3400,12 +3639,19 @@
     window.saveMachineSetup = saveMachineSetup;
     window.releaseCurrentSchedule = releaseCurrentSchedule;
     window.clearDayDivisionSchedule = clearDayDivisionSchedule;
+    window.openMoveMachineModal = openMoveMachineModal;
+    window.closeMoveMachineModal = closeMoveMachineModal;
+    window.handleMoveTargetDivChange = handleMoveTargetDivChange;
+    window.handleMoveTargetUnitChange = handleMoveTargetUnitChange;
+    window.toggleMoveReason = toggleMoveReason;
+    window.saveMoveMachine = saveMoveMachine;
     window.openOutputModal = openOutputModal;
     window.openEditLogModal = openEditLogModal;
     window.closeOutputModal = closeOutputModal;
     window.scrollToOperatorUnitRow = scrollToOperatorUnitRow;
     window.setOutputAssemblyFilter = setOutputAssemblyFilter;
-    window.handleOutputItemSearch = handleOutputItemSearch;
+    window.handleOutputUnifiedItemInput = handleOutputUnifiedItemInput;
+    window.clearOutputItemInput = clearOutputItemInput;
     window.selectOutputMasterItem = selectOutputMasterItem;
     window.registerAndSelectOutputItem = registerAndSelectOutputItem;
     window.handleOutputModalDivChange = handleOutputModalDivChange;
