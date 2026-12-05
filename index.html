@@ -518,8 +518,8 @@
       initialSchedulesLoaded: false,
       rekapPeriodMode: "weekly",
       rekapWeekDayFilter: "ALL",
-      rekapSubTab: "operator",
-      rekapDivFilter: "ALL",
+      rekapSubTab: "brand",
+      rekapDivFilter: "Sablon",
       rekapShiftFilter: "ALL",
       rekapBrandFilter: "ALL",
       rekapItemFilter: "ALL",
@@ -527,6 +527,8 @@
       masterGroupDropdown: "",
       masterSearch: "",
       targetDivFilter: "ALL",
+      targetProdDivFilter: "Sablon",
+      targetSearch: "",
       operators: mergeWithDefaultSeeds(initialBackup?.operators || []),
       schedules: initialBackup?.schedules || {},
       machineSetups: initialBackup?.machineSetups || {},
@@ -585,6 +587,9 @@
 
     function switchTab(tabId) {
       if (state.user && state.user.role === "Operator" && tabId === "master") tabId = "jadwal";
+      if (tabId === "rekap" && (!state.rekapDivFilter || state.rekapDivFilter === "ALL")) {
+        state.rekapDivFilter = (state.division && state.division !== "ALL") ? state.division : "Sablon";
+      }
       state.activeTab = tabId;
       render();
     }
@@ -627,7 +632,12 @@
           }
         }
       }
-      openOutputModal("", shift, div);
+      const isOperator = state.user && state.user.role === "Operator";
+      if (isOperator) {
+        openOutputModal("", shift, div);
+      } else {
+        openOutputModal("", "", "");
+      }
     }
 
     function setRekapBrandFilter(brand) {
@@ -1883,6 +1893,33 @@
     }
 
     // --- INPUT & EDIT HASIL PRODUKSI (OK / NG) ---
+    function getOperatorShiftForDate(userObj, dateStr) {
+      const rot = getRotationInfo(dateStr);
+      const grp = String(userObj?.group || "GRUP A").trim().toUpperCase();
+      for (const sh of ["PAGI", "SIANG", "MALAM"]) {
+        if (rot.shiftToGroup[sh] === grp) return sh;
+      }
+      return "PAGI";
+    }
+
+    function canOperatorEditLog(log, userObj) {
+      if (!log || !userObj || userObj.role !== "Operator") return false;
+      if (!sameId(log.operatorId, userObj.id)) return false;
+      const today = getLocalTodayStr();
+      const yesterday = shiftDateStr(today, -1);
+      return log.date === today || log.date === yesterday;
+    }
+
+    function scrollToOperatorUnitRow(unitId) {
+      const el = document.getElementById(`op-unit-row-${unitId}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("ring-2", "ring-amber-400");
+      setTimeout(() => {
+        el.classList.remove("ring-2", "ring-amber-400");
+      }, 1600);
+    }
+
     function findOperatorTasksForDate(userObj, dateStr) {
       if (!userObj) return [];
       const uNameLower = String(userObj.name || "").trim().toLowerCase();
@@ -1903,35 +1940,25 @@
       }
     }
 
-    function scrollToOperatorUnitRow(unitId) {
-      setTimeout(() => {
-        const el = document.getElementById(`op-unit-row-${unitId}`);
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "center" });
-        }
-      }, 30);
-    }
-
-    function getOperatorShiftForDate(userObj, dateStr) {
-      const rot = getRotationInfo(dateStr);
-      const uGroup = String(userObj?.group || "").trim().toUpperCase();
-      let foundShift = "PAGI";
-      Object.entries(rot.shiftToGroup).forEach(([sh, grp]) => {
-        if (grp === uGroup) foundShift = sh;
-      });
-      return foundShift;
-    }
-
-    function canOperatorEditLog(log, userObj) {
-      if (!log || !userObj || userObj.role !== "Operator") return false;
-      if (!sameId(log.operatorId, userObj.id)) return false;
-      const today = getLocalTodayStr();
-      const yesterday = shiftDateStr(today, -1);
-      return log.date === today || log.date === yesterday;
-    }
-
-    function buildOutputEntry(div, shift, unitId, lockedBySchedule = false, existingLog = null, targetDate = null) {
+    function buildOutputEntry(div, shift, unitId, lockedBySchedule = false, existingLog = null, targetDate = null, blankMode = false) {
       const activeDate = targetDate || state.date;
+      if (blankMode && !existingLog) {
+        return {
+          key: `ENT_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          lockedBySchedule: false,
+          division: "",
+          unitId: "",
+          unitShort: "",
+          unitName: "",
+          assemblyDiv: "",
+          assemblyDivFilter: "ALL",
+          item: "",
+          ok: "",
+          ng: "",
+          rejectType: "",
+          note: ""
+        };
+      }
       const machines = getMachinesForDivision(div);
       const unit = machines.find(m => m.id === unitId) || machines[0] || {
         id: unitId || "SBL-A01",
@@ -1977,12 +2004,26 @@
 
     function openOutputModal(unitId, shift, divOverride) {
       const isOperator = state.user && state.user.role === "Operator";
+
+      if (!isOperator) {
+        state.inputModal = {
+          editId: null,
+          logDate: state.date,
+          shift: "",
+          operatorId: "",
+          restoredDraft: false,
+          entries: [buildOutputEntry("", "", "", false, null, state.date, true)]
+        };
+        render();
+        return;
+      }
+
       let activeDiv = divOverride || state.division || "Sablon";
-      let activeShift = shift || (isOperator ? getOperatorShiftForDate(state.user, state.date) : "PAGI");
+      let activeShift = shift || getOperatorShiftForDate(state.user, state.date);
       let chosenUnitId = unitId;
       const explicitUnitTriggered = Boolean(unitId);
 
-      const savedDraft = isOperator ? loadOutputDraft() : null;
+      const savedDraft = loadOutputDraft();
       if (savedDraft && sameId(savedDraft.userId, state.user.id) && savedDraft.date === state.date) {
         let restoredEntries = savedDraft.entries.map(ent => ({ ...ent }));
         if (explicitUnitTriggered && !restoredEntries.some(e => e.unitId === chosenUnitId && e.division === activeDiv)) {
@@ -2001,7 +2042,7 @@
       }
 
       let initialEntries = [];
-      if (!chosenUnitId && isOperator) {
+      if (!chosenUnitId) {
         const myTasks = findOperatorTasksForDate(state.user, state.date);
         if (myTasks.length > 0) {
           activeShift = myTasks[0].shift || activeShift;
@@ -2010,7 +2051,7 @@
       }
 
       if (initialEntries.length === 0) {
-        if (!chosenUnitId && isOperator) {
+        if (!chosenUnitId) {
           const myTasks = findOperatorTasksForDate(state.user, state.date);
           const preferred = myTasks.find(t => t.division === activeDiv) || myTasks[0];
           if (preferred) {
@@ -2019,35 +2060,31 @@
             chosenUnitId = preferred.unitId;
           }
         }
-        const docId = getScheduleDocId(state.date, activeDiv, activeShift, chosenUnitId || getMachinesForDivision(activeDiv)[0]?.id || "SBL-A01");
-        const sc = state.schedules[docId] || {};
-        initialEntries = [buildOutputEntry(activeDiv, activeShift, chosenUnitId, Boolean(isOperator && explicitUnitTriggered))];
-        state.inputModal = {
-          editId: null,
-          logDate: state.date,
-          shift: activeShift,
-          operatorId: isOperator ? state.user.id : (chosenUnitId ? (sc.operatorId || "") : ""),
-          restoredDraft: false,
-          entries: initialEntries
-        };
-      } else {
-        state.inputModal = {
-          editId: null,
-          logDate: state.date,
-          shift: activeShift,
-          operatorId: state.user.id,
-          restoredDraft: false,
-          entries: initialEntries
-        };
+        initialEntries = [buildOutputEntry(activeDiv, activeShift, chosenUnitId, Boolean(explicitUnitTriggered))];
       }
+
+      state.inputModal = {
+        editId: null,
+        logDate: state.date,
+        shift: activeShift,
+        operatorId: state.user.id,
+        restoredDraft: false,
+        entries: initialEntries
+      };
       render();
     }
 
     function addOutputEntryRow() {
       if (!state.inputModal || state.inputModal.editId) return;
       const m = state.inputModal;
+      const isOperator = state.user && state.user.role === "Operator";
+      if (!isOperator) {
+        m.entries.push(buildOutputEntry("", "", "", false, null, m.logDate || state.date, true));
+        render();
+        return;
+      }
       const lastEnt = m.entries[m.entries.length - 1];
-      const baseDiv = lastEnt ? lastEnt.division : (state.division || "Sablon");
+      const baseDiv = lastEnt && lastEnt.division ? lastEnt.division : (state.division || "Sablon");
       const machines = getMachinesForDivision(baseDiv);
       const lastIdx = lastEnt ? machines.findIndex(u => u.id === lastEnt.unitId) : -1;
       const nextUnit = machines[(lastIdx + 1) % machines.length] || machines[0];
@@ -2183,14 +2220,29 @@
     function handleOutputModalDivChange(idx, newDiv) {
       const ent = state.inputModal?.entries?.[idx];
       if (!ent || ent.lockedBySchedule) return;
+      const isOperator = state.user && state.user.role === "Operator";
       const activeDate = state.inputModal.logDate || state.date;
       ent.division = newDiv;
+      if (!newDiv) {
+        ent.unitId = "";
+        ent.unitShort = "";
+        ent.unitName = "";
+        render();
+        return;
+      }
+      if (!isOperator && !state.inputModal.editId) {
+        ent.unitId = "";
+        ent.unitShort = "";
+        ent.unitName = "";
+        render();
+        return;
+      }
       const machines = getMachinesForDivision(newDiv);
       if (machines.length > 0) {
         ent.unitId = machines[0].id;
         ent.unitShort = machines[0].shortCode || machines[0].name;
         ent.unitName = machines[0].name;
-        if (!state.inputModal.editId) {
+        if (!state.inputModal.editId && state.inputModal.shift) {
           const docId = getScheduleDocId(activeDate, newDiv, state.inputModal.shift, machines[0].id);
           const sc = state.schedules[docId];
           if (sc && sc.item) {
@@ -2209,15 +2261,22 @@
       if (!state.inputModal) return;
       const activeDate = state.inputModal.logDate || state.date;
       state.inputModal.shift = newShift;
+      if (!newShift) {
+        state.inputModal.operatorId = "";
+        render();
+        return;
+      }
       if (!state.inputModal.editId) {
         if (state.user && state.user.role !== "Operator") {
-          const nextGroupOps = getEligibleOperatorsForShift(activeDate, newShift, true);
-          if (!nextGroupOps.some(o => sameId(o.id, state.inputModal.operatorId))) {
+          const rot = getRotationInfo(activeDate);
+          const activeGroup = rot.shiftToGroup[newShift] || "GRUP A";
+          const currentOp = state.operators.find(o => sameId(o.id, state.inputModal.operatorId));
+          if (!currentOp || currentOp.group !== activeGroup) {
             state.inputModal.operatorId = "";
           }
         }
         state.inputModal.entries.forEach(ent => {
-          if (ent.lockedBySchedule) return;
+          if (ent.lockedBySchedule || !ent.division || !ent.unitId) return;
           const docId = getScheduleDocId(activeDate, ent.division, newShift, ent.unitId);
           const sc = state.schedules[docId];
           if (sc && sc.item) {
@@ -2235,6 +2294,13 @@
     function handleOutputModalUnitChange(idx, newUnitId) {
       const ent = state.inputModal?.entries?.[idx];
       if (!ent || ent.lockedBySchedule) return;
+      if (!newUnitId) {
+        ent.unitId = "";
+        ent.unitShort = "";
+        ent.unitName = "";
+        render();
+        return;
+      }
       const activeDate = state.inputModal.logDate || state.date;
       const machines = getMachinesForDivision(ent.division);
       const unit = machines.find(u => u.id === newUnitId);
@@ -2242,7 +2308,7 @@
       ent.unitShort = unit ? (unit.shortCode || unit.name) : newUnitId;
       ent.unitName = unit ? unit.name : newUnitId;
 
-      if (!state.inputModal.editId) {
+      if (!state.inputModal.editId && state.inputModal.shift) {
         const docId = getScheduleDocId(activeDate, ent.division, state.inputModal.shift, newUnitId);
         const sc = state.schedules[docId];
         if (sc) {
@@ -2277,6 +2343,16 @@
       if (!state.inputModal || !state.user) return;
       const m = state.inputModal;
       const isEdit = Boolean(m.editId);
+      const isOperator = state.user.role === "Operator";
+
+      if (!m.shift) {
+        showToast("Pilih Shift terlebih dahulu", "error");
+        return;
+      }
+      if (!isOperator && !m.operatorId) {
+        showToast("Pilih Operator terlebih dahulu", "error");
+        return;
+      }
 
       const validEntries = [];
       for (let i = 0; i < m.entries.length; i++) {
@@ -2285,8 +2361,16 @@
         const okNum = Math.max(0, Math.floor(Number(ent.ok || 0)) || 0);
         const ngNum = Math.max(0, Math.floor(Number(ent.ng || 0)) || 0);
 
-        if (!isEdit && m.entries.length > 1 && okNum === 0 && ngNum === 0) {
+        if (!isEdit && m.entries.length > 1 && !ent.division && !ent.unitId && !itemClean && okNum === 0 && ngNum === 0) {
           continue;
+        }
+        if (!ent.division) {
+          showToast(`Baris #${i + 1}: Pilih Divisi terlebih dahulu`, "error");
+          return;
+        }
+        if (!ent.unitId) {
+          showToast(`Baris #${i + 1}: Pilih Mesin / Pos terlebih dahulu`, "error");
+          return;
         }
         if (!itemClean) {
           showToast(`Baris #${i + 1}: Pilih atau ketik nama item terlebih dahulu`, "error");
@@ -2304,8 +2388,7 @@
         return;
       }
 
-      const isOperator = state.user.role === "Operator";
-      const chosenOpId = isOperator ? state.user.id : (m.operatorId || state.user.id);
+      const chosenOpId = isOperator ? state.user.id : m.operatorId;
       const opObj = state.operators.find(o => sameId(o.id, chosenOpId)) || {
         id: chosenOpId,
         name: state.user.name,
@@ -2381,6 +2464,9 @@
       const isOperator = state.user && state.user.role === "Operator";
       const isWeekly = state.rekapPeriodMode === "weekly";
       const weekInfo = getWeekPeriodInfo(state.date);
+      const activeDivFilter = ["Sablon", "Cat Semprot", "ROTARI"].includes(state.rekapDivFilter)
+        ? state.rekapDivFilter
+        : "Sablon";
 
       const filtered = state.logs
         .filter(l => {
@@ -2391,13 +2477,11 @@
             if (l.date !== state.date) return false;
           }
           if (isOperator && !sameId(l.operatorId, state.user.id)) return false;
-          if (state.rekapDivFilter !== "ALL" && l.division !== state.rekapDivFilter) return false;
+          if (l.division !== activeDivFilter) return false;
           if (state.rekapShiftFilter !== "ALL" && l.shift !== state.rekapShiftFilter) return false;
-          if (state.rekapSubTab === "brand") {
-            const br = resolveLogBrand(l);
-            if (state.rekapBrandFilter !== "ALL" && br !== state.rekapBrandFilter) return false;
-            if (state.rekapItemFilter !== "ALL" && String(l.item || "").trim().toUpperCase() !== state.rekapItemFilter) return false;
-          }
+          const br = resolveLogBrand(l);
+          if (state.rekapBrandFilter !== "ALL" && br !== state.rekapBrandFilter) return false;
+          if (state.rekapItemFilter !== "ALL" && String(l.item || "").trim().toUpperCase() !== state.rekapItemFilter) return false;
           return true;
         })
         .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || Number(a.createdAt || 0) - Number(b.createdAt || 0));
@@ -2424,7 +2508,7 @@
         `"${String(l.note || "").replace(/"/g, '""')}"`
       ]);
 
-      const brandSuffix = state.rekapSubTab === "brand" && state.rekapBrandFilter !== "ALL" ? `_${state.rekapBrandFilter}` : "";
+      const brandSuffix = state.rekapBrandFilter !== "ALL" ? `_${state.rekapBrandFilter}` : "";
       const periodSuffix = isWeekly
         ? (state.rekapWeekDayFilter !== "ALL" ? state.rekapWeekDayFilter : `Minggu_${weekInfo.startDate}_sd_${weekInfo.endDate}`)
         : state.date;
@@ -2434,7 +2518,7 @@
       const blobUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.setAttribute("href", blobUrl);
-      link.setAttribute("download", `Rekap_Printing_${periodSuffix}${brandSuffix}.csv`);
+      link.setAttribute("download", `Rekap_${activeDivFilter}_${periodSuffix}${brandSuffix}.csv`);
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -2531,10 +2615,80 @@
       showToast("Karyawan dihapus");
     }
 
+    function getProdDivMeta(div) {
+      if (div === "Cat Semprot") {
+        return {
+          id: "Cat Semprot",
+          label: "Cat Semprot",
+          shortLabel: "Semprot",
+          icon: "✦",
+          itemNoun: "Daftar Casing",
+          formTitle: "Tambah / Ubah Daftar Casing & Target",
+          listTitle: "Master Daftar Casing & Standar Target — Semprot",
+          itemPlaceholder: "Nama Casing Semprot (mis. CASING BODY)",
+          qtyPlaceholder: "Target Semprot (pcs/shift)",
+          activeBtnCls: "bg-amber-600 text-white border-amber-600",
+          badgeCls: "bg-amber-600 text-white",
+          headerCls: "bg-amber-50/90 border-amber-200/80 text-amber-900",
+          qtyTextCls: "text-amber-700"
+        };
+      }
+      if (div === "ROTARI") {
+        return {
+          id: "ROTARI",
+          label: "ROTARI",
+          shortLabel: "Rotari",
+          icon: "⟳",
+          itemNoun: "Item Rotari",
+          formTitle: "Tambah / Ubah Item & Target",
+          listTitle: "Master Item & Standar Target — Rotari",
+          itemPlaceholder: "Nama Item Rotari (mis. AS RODA CL BSR)",
+          qtyPlaceholder: "Target Rotari (pcs/shift)",
+          activeBtnCls: "bg-emerald-600 text-white border-emerald-600",
+          badgeCls: "bg-emerald-600 text-white",
+          headerCls: "bg-emerald-50/90 border-emerald-200/80 text-emerald-900",
+          qtyTextCls: "text-emerald-700"
+        };
+      }
+      return {
+        id: "Sablon",
+        label: "Sablon",
+        shortLabel: "Sablon",
+        icon: "▤",
+        itemNoun: "Item Sablon",
+        formTitle: "Tambah / Ubah Item & Target",
+        listTitle: "Master Item & Standar Target — Sablon",
+        itemPlaceholder: "Nama Item Sablon (mis. CABIN HEAVY)",
+        qtyPlaceholder: "Target Sablon (pcs/shift)",
+        activeBtnCls: "bg-[#0095f6] text-white border-[#0095f6]",
+        badgeCls: "bg-[#0095f6] text-white",
+        headerCls: "bg-sky-50/90 border-sky-200/80 text-sky-900",
+        qtyTextCls: "text-[#0095f6]"
+      };
+    }
+
+    function setTargetAssemblyDiv(code) {
+      state.targetDivFilter = code;
+      render();
+    }
+
+    function setTargetProdDiv(div) {
+      state.targetProdDivFilter = div;
+      render();
+    }
+
+    function handleTargetSearchInput(val) {
+      state.targetSearch = val;
+      const listEl = document.getElementById("masterTargetListArea");
+      if (listEl) {
+        listEl.innerHTML = renderMasterTargetListHtml();
+      }
+    }
+
     async function addTarget(e) {
       if (e) e.preventDefault();
-      const division = String(document.getElementById("newTgtDiv")?.value || "Sablon").trim();
       const assemblyDiv = String(document.getElementById("newTgtAssemblyDiv")?.value || "ALI").trim();
+      const division = String(document.getElementById("newTgtDiv")?.value || "Sablon").trim();
       const item = String(document.getElementById("newTgtItem")?.value || "").trim().toUpperCase();
       const qty = Math.max(0, Math.floor(Number(document.getElementById("newTgtQty")?.value || 0)) || 0);
       if (!item) return;
@@ -2561,9 +2715,16 @@
         state.targets.push(payload);
       }
 
+      if (state.targetDivFilter !== "ALL") {
+        state.targetDivFilter = assemblyDiv;
+      }
+      if (state.targetProdDivFilter !== "ALL") {
+        state.targetProdDivFilter = division;
+      }
+
       render();
       await persistDoc("targets", tgtId, payload);
-      showToast(`[${assemblyDiv}] ${item} tersimpan`, "success");
+      showToast(`[${assemblyDiv} • ${division}] ${item} tersimpan`, "success");
     }
 
     function openEditTargetModal(tgtId) {
@@ -2611,7 +2772,7 @@
       state.editTargetModal = null;
       render();
       await persistDoc("targets", m.id, payload);
-      showToast(`[${payload.assemblyDiv}] ${payload.item} diperbarui`, "success");
+      showToast(`[${payload.assemblyDiv} • ${payload.division}] ${payload.item} diperbarui`, "success");
     }
 
     async function deleteTarget(tgtId) {
@@ -3215,6 +3376,9 @@
       const isWeekly = state.rekapPeriodMode === "weekly";
       const weekInfo = getWeekPeriodInfo(state.date);
       const todayStr = getLocalTodayStr();
+      const activeDivFilter = ["Sablon", "Cat Semprot", "ROTARI"].includes(state.rekapDivFilter)
+        ? state.rekapDivFilter
+        : "Sablon";
 
       const periodBaseLogs = state.logs.filter(l => {
         if (isWeekly) {
@@ -3223,7 +3387,7 @@
           if (l.date !== state.date) return false;
         }
         if (isOperator && !sameId(l.operatorId, u.id)) return false;
-        if (state.rekapDivFilter !== "ALL" && l.division !== state.rekapDivFilter) return false;
+        if (l.division !== activeDivFilter) return false;
         if (state.rekapShiftFilter !== "ALL" && l.shift !== state.rekapShiftFilter) return false;
         return true;
       });
@@ -3247,67 +3411,21 @@
         ? state.rekapWeekDayFilter
         : "ALL";
 
-      const filteredLogs = activeWeekDayFilter === "ALL"
+      const dayScopedLogs = activeWeekDayFilter === "ALL"
         ? periodBaseLogs
         : periodBaseLogs.filter(l => l.date === activeWeekDayFilter);
 
-      const totalOk = filteredLogs.reduce((acc, l) => acc + Number(l.ok || 0), 0);
-      const totalNg = filteredLogs.reduce((acc, l) => acc + Number(l.ng || 0), 0);
-      const activeWorkDaysCount = new Set(filteredLogs.map(l => l.date)).size;
-
-      // Agregasi Per Operator
-      const opGroupMap = new Map();
-      filteredLogs.forEach(l => {
-        const key = String(l.operatorId || l.operatorName || "UNKNOWN");
-        if (!opGroupMap.has(key)) {
-          opGroupMap.set(key, {
-            operatorId: l.operatorId || "-",
-            operatorName: l.operatorName || l.operatorId || "Tanpa Nama",
-            group: l.group || "",
-            division: l.division || "",
-            shifts: new Set(),
-            workDates: new Set(),
-            shiftRunKeys: new Set(),
-            logs: [],
-            totalOk: 0,
-            totalNg: 0,
-            weightedPctSum: 0,
-            hasAnyTarget: false
-          });
-        }
-        const grp = opGroupMap.get(key);
-        grp.logs.push(l);
-        grp.totalOk += Number(l.ok || 0);
-        grp.totalNg += Number(l.ng || 0);
-        if (l.shift) grp.shifts.add(l.shift);
-        if (l.date) grp.workDates.add(l.date);
-        grp.shiftRunKeys.add(`${l.date || ""}_${l.shift || ""}`);
-
-        const tgt = findTargetForLog(l.division, l.item, l.assemblyDiv);
-        if (tgt && Number(tgt.qty) > 0) {
-          grp.hasAnyTarget = true;
-          grp.weightedPctSum += (Number(l.ok || 0) / Number(tgt.qty)) * 100;
-        }
-      });
-
-      const operatorSummaries = Array.from(opGroupMap.values())
-        .map(opSum => {
-          opSum.logs.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || Number(b.createdAt || 0) - Number(a.createdAt || 0));
-          return opSum;
-        })
-        .sort((a, b) => b.totalOk - a.totalOk);
-
-      // Agregasi Per Brand (ALI, KK, ST, OK, CL) & Item
+      // Agregasi Per Brand (ALI, KK, ST, OK, CL) & Item dari log periode + divisi aktif
       const brandItemMap = new Map();
       const brandStats = {};
       ASSEMBLY_DIVISIONS.forEach(b => {
         brandStats[b] = { itemSet: new Set(), totalOk: 0, totalNg: 0 };
       });
 
-      filteredLogs.forEach(l => {
+      dayScopedLogs.forEach(l => {
         const brand = resolveLogBrand(l);
         const itemUp = String(l.item || "TANPA NAMA").trim().toUpperCase();
-        const divName = String(l.division || "Sablon").trim();
+        const divName = String(l.division || activeDivFilter).trim();
         const key = `${brand}__${divName}__${itemUp}`;
 
         if (brandStats[brand]) {
@@ -3366,11 +3484,61 @@
         ? brandFilteredItems
         : brandFilteredItems.filter(it => it.item === effectiveItemFilter);
 
-      const brandTabTotalOk = shownBrandItems.reduce((a, it) => a + it.totalOk, 0);
-      const brandTabTotalNg = shownBrandItems.reduce((a, it) => a + it.totalNg, 0);
+      // Terapkan juga filter Brand & Item pada daftar log keseluruhan
+      const filteredLogs = dayScopedLogs.filter(l => {
+        const br = resolveLogBrand(l);
+        if (state.rekapBrandFilter !== "ALL" && br !== state.rekapBrandFilter) return false;
+        if (effectiveItemFilter !== "ALL" && String(l.item || "").trim().toUpperCase() !== effectiveItemFilter) return false;
+        return true;
+      });
 
-      const initialShiftForInput = state.rekapShiftFilter !== "ALL" ? state.rekapShiftFilter : "";
-      const initialDivForInput = state.rekapDivFilter !== "ALL" ? state.rekapDivFilter : state.division;
+      const totalOk = filteredLogs.reduce((acc, l) => acc + Number(l.ok || 0), 0);
+      const totalNg = filteredLogs.reduce((acc, l) => acc + Number(l.ng || 0), 0);
+      const activeWorkDaysCount = new Set(filteredLogs.map(l => l.date)).size;
+
+      // Agregasi Per Operator
+      const opGroupMap = new Map();
+      filteredLogs.forEach(l => {
+        const key = String(l.operatorId || l.operatorName || "UNKNOWN");
+        if (!opGroupMap.has(key)) {
+          opGroupMap.set(key, {
+            operatorId: l.operatorId || "-",
+            operatorName: l.operatorName || l.operatorId || "Tanpa Nama",
+            group: l.group || "",
+            division: l.division || "",
+            shifts: new Set(),
+            workDates: new Set(),
+            shiftRunKeys: new Set(),
+            logs: [],
+            totalOk: 0,
+            totalNg: 0,
+            weightedPctSum: 0,
+            hasAnyTarget: false
+          });
+        }
+        const grp = opGroupMap.get(key);
+        grp.logs.push(l);
+        grp.totalOk += Number(l.ok || 0);
+        grp.totalNg += Number(l.ng || 0);
+        if (l.shift) grp.shifts.add(l.shift);
+        if (l.date) grp.workDates.add(l.date);
+        grp.shiftRunKeys.add(`${l.date || ""}_${l.shift || ""}`);
+
+        const tgt = findTargetForLog(l.division, l.item, l.assemblyDiv);
+        if (tgt && Number(tgt.qty) > 0) {
+          grp.hasAnyTarget = true;
+          grp.weightedPctSum += (Number(l.ok || 0) / Number(tgt.qty)) * 100;
+        }
+      });
+
+      const operatorSummaries = Array.from(opGroupMap.values())
+        .map(opSum => {
+          opSum.logs.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || Number(b.createdAt || 0) - Number(a.createdAt || 0));
+          return opSum;
+        })
+        .sort((a, b) => b.totalOk - a.totalOk);
+
+      const activeSubTab = ["brand", "operator", "semua"].includes(state.rekapSubTab) ? state.rekapSubTab : "brand";
       const sortedChronoLogs = [...filteredLogs].sort(
         (a, b) => String(b.date || "").localeCompare(String(a.date || "")) || Number(b.createdAt || 0) - Number(a.createdAt || 0)
       );
@@ -3409,9 +3577,9 @@
                 <div class="text-[10.5px] font-bold text-[#0095f6] mt-0.5">
                   ${isWeekly
                     ? (activeWeekDayFilter !== "ALL"
-                        ? `Rekap Periode 1 Minggu • Filter: ${formatShortIndoDate(activeWeekDayFilter)}`
-                        : "Rekap Hasil Periode 1 Minggu (Sen – Min)")
-                    : "Laporan Hasil Harian"}
+                        ? `Rekap ${esc(activeDivFilter)} • Filter: ${formatShortIndoDate(activeWeekDayFilter)}`
+                        : `Rekap ${esc(activeDivFilter)} Periode 1 Minggu (Sen – Min)`)
+                    : `Laporan Hasil Harian • ${esc(activeDivFilter)}`}
                 </div>
               </div>
               <button type="button" onclick="stepRekapPeriod(1)" title="${isWeekly ? 'Minggu Berikutnya' : 'Hari Berikutnya'}"
@@ -3473,31 +3641,17 @@
             ` : ""}
           </div>
 
-          <!-- Ringkasan Angka OK / NG -->
-          <div class="grid grid-cols-3 gap-2">
-            <div class="bg-white p-3 rounded-2xl border border-[#dbdbdb]/80 text-center">
-              <div class="text-base font-black text-emerald-600">${totalOk.toLocaleString("id-ID")}</div>
-              <div class="text-[10.5px] font-bold text-slate-500">Total OK ${isWeekly && activeWeekDayFilter === "ALL" ? "(1 Mgg)" : "(pcs)"}</div>
-            </div>
-            <div class="bg-white p-3 rounded-2xl border border-[#dbdbdb]/80 text-center">
-              <div class="text-base font-black text-rose-600">${totalNg.toLocaleString("id-ID")}</div>
-              <div class="text-[10.5px] font-bold text-slate-500">Total NG ${isWeekly && activeWeekDayFilter === "ALL" ? "(1 Mgg)" : "(pcs)"}</div>
-            </div>
-            <div class="bg-white p-3 rounded-2xl border border-[#dbdbdb]/80 text-center">
-              <div class="text-base font-black text-slate-900">${state.rekapSubTab === "brand" ? allBrandItems.length : operatorSummaries.length}</div>
-              <div class="text-[10.5px] font-bold text-slate-500">
-                ${state.rekapSubTab === "brand" ? "Item Produksi" : "Operator"}${isWeekly && activeWeekDayFilter === "ALL" && activeWorkDaysCount > 0 ? ` • ${activeWorkDaysCount}hr` : ""}
-              </div>
-            </div>
-          </div>
-
-          <!-- Filter Divisi & Shift -->
+          <!-- Filter Divisi (Sablon - Semprot - Rotari) & Shift -->
           <div class="bg-white p-2.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2">
-            <div class="grid grid-cols-4 gap-1">
-              ${["ALL", "Sablon", "Cat Semprot", "ROTARI"].map(d => `
-                <button type="button" onclick="setFilter('rekapDivFilter', '${d}')"
-                  class="py-1.5 rounded-xl text-[11px] font-extrabold transition ${state.rekapDivFilter === d ? 'bg-[#0095f6] text-white' : 'bg-[#fafafa] text-slate-600'}">
-                  ${d === "ALL" ? "Semua Div" : (d === "Cat Semprot" ? "Semprot" : d)}
+            <div class="grid grid-cols-3 gap-1.5">
+              ${[
+                { id: "Sablon", label: "Sablon" },
+                { id: "Cat Semprot", label: "Semprot" },
+                { id: "ROTARI", label: "Rotari" }
+              ].map(d => `
+                <button type="button" onclick="setFilter('rekapDivFilter', '${d.id}'); state.rekapItemFilter = 'ALL'; render();"
+                  class="py-2 rounded-xl text-xs font-extrabold transition ${activeDivFilter === d.id ? 'bg-[#0095f6] text-white shadow-sm' : 'bg-[#fafafa] border border-slate-200/80 text-slate-700'}">
+                  ${d.label}
                 </button>
               `).join("")}
             </div>
@@ -3519,82 +3673,108 @@
             </div>
           </div>
 
-          <!-- Sub-tab Tampilan: Operator | Per Brand | Setoran + Tombol Input -->
+          <!-- Tampilkan Langsung Tab Brand & Item Per Brand -->
+          <div class="bg-white p-2.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2.5">
+            <div class="flex items-center justify-between px-0.5">
+              <span class="text-[11px] font-black uppercase tracking-wide text-slate-700">
+                1. Pilih Brand (${esc(activeDivFilter === "Cat Semprot" ? "Semprot" : activeDivFilter)})
+              </span>
+              <span class="text-[10.5px] font-bold text-[#0095f6]">
+                ${totalOk.toLocaleString("id-ID")} OK • ${totalNg.toLocaleString("id-ID")} NG
+              </span>
+            </div>
+            <div class="grid grid-cols-6 gap-1">
+              <button type="button" onclick="setRekapBrandFilter('ALL')"
+                class="py-1.5 px-1 rounded-xl text-center transition ${state.rekapBrandFilter === 'ALL' ? 'bg-[#0095f6] text-white' : 'bg-[#fafafa] text-slate-700 border border-slate-200/70'}">
+                <div class="text-[11px] font-black leading-tight">Semua</div>
+                <div class="text-[9px] font-bold ${state.rekapBrandFilter === 'ALL' ? 'text-sky-100' : 'text-slate-400'}">${allBrandItems.length}</div>
+              </button>
+              ${ASSEMBLY_DIVISIONS.map(code => {
+                const active = state.rekapBrandFilter === code;
+                const cnt = brandStats[code] ? brandStats[code].itemSet.size : 0;
+                return `
+                  <button type="button" onclick="setRekapBrandFilter('${code}')"
+                    class="py-1.5 px-1 rounded-xl text-center transition ${active ? 'bg-[#0095f6] text-white' : 'bg-[#fafafa] text-slate-700 border border-slate-200/70'}">
+                    <div class="text-[11px] font-black leading-tight">${code}</div>
+                    <div class="text-[9px] font-bold ${active ? 'text-sky-100' : 'text-slate-400'}">${cnt}</div>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+
+            <div class="space-y-1.5 pt-1.5 border-t border-slate-100">
+              <div class="flex items-center justify-between px-0.5">
+                <span class="text-[11px] font-black uppercase tracking-wide text-slate-700">
+                  2. Item per Brand ${state.rekapBrandFilter !== "ALL" ? `(${esc(state.rekapBrandFilter)})` : "(Semua Brand)"}
+                </span>
+                <span class="text-[10px] font-bold text-slate-400">${availableBrandItemNames.length} item</span>
+              </div>
+              ${availableBrandItemNames.length > 0 ? `
+                <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  <button type="button" onclick="setRekapItemFilter('ALL')"
+                    class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold shrink-0 transition ${effectiveItemFilter === 'ALL' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}">
+                    Semua Item (${brandFilteredItems.length})
+                  </button>
+                  ${availableBrandItemNames.map(itemName => {
+                    const active = effectiveItemFilter === itemName;
+                    return `
+                      <button type="button" onclick="setRekapItemFilter('${escJsAttr(itemName)}')"
+                        class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase shrink-0 transition ${active ? 'bg-[#0095f6] text-white' : 'bg-sky-50/70 text-slate-800 border border-sky-100'}">
+                        ${esc(itemName)}
+                      </button>
+                    `;
+                  }).join("")}
+                </div>
+              ` : `
+                <div class="text-[11px] text-slate-400 px-0.5">Belum ada item tercatat pada filter ini.</div>
+              `}
+            </div>
+          </div>
+
+          <!-- Ringkasan Angka OK / NG -->
+          <div class="grid grid-cols-3 gap-2">
+            <div class="bg-white p-3 rounded-2xl border border-[#dbdbdb]/80 text-center">
+              <div class="text-base font-black text-emerald-600">${totalOk.toLocaleString("id-ID")}</div>
+              <div class="text-[10.5px] font-bold text-slate-500">Total OK ${isWeekly && activeWeekDayFilter === "ALL" ? "(1 Mgg)" : "(pcs)"}</div>
+            </div>
+            <div class="bg-white p-3 rounded-2xl border border-[#dbdbdb]/80 text-center">
+              <div class="text-base font-black text-rose-600">${totalNg.toLocaleString("id-ID")}</div>
+              <div class="text-[10.5px] font-bold text-slate-500">Total NG ${isWeekly && activeWeekDayFilter === "ALL" ? "(1 Mgg)" : "(pcs)"}</div>
+            </div>
+            <div class="bg-white p-3 rounded-2xl border border-[#dbdbdb]/80 text-center">
+              <div class="text-base font-black text-slate-900">${activeSubTab === "brand" ? shownBrandItems.length : operatorSummaries.length}</div>
+              <div class="text-[10.5px] font-bold text-slate-500">
+                ${activeSubTab === "brand" ? "Item Tampil" : "Operator"}${isWeekly && activeWeekDayFilter === "ALL" && activeWorkDaysCount > 0 ? ` • ${activeWorkDaysCount}hr` : ""}
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-tab Tampilan: Per Brand | Operator | Setoran + Tombol Input -->
           <div class="flex items-center justify-between gap-2">
             <div class="bg-white p-1 rounded-2xl border border-[#dbdbdb]/80 grid grid-cols-3 gap-1 flex-1">
+              <button type="button" onclick="setFilter('rekapSubTab', 'brand')"
+                class="py-1.5 px-1 rounded-xl text-[11px] font-extrabold transition ${activeSubTab === 'brand' ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
+                Per Brand (${shownBrandItems.length})
+              </button>
               <button type="button" onclick="setFilter('rekapSubTab', 'operator')"
-                class="py-1.5 px-1 rounded-xl text-[11px] font-extrabold transition ${state.rekapSubTab === 'operator' ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
+                class="py-1.5 px-1 rounded-xl text-[11px] font-extrabold transition ${activeSubTab === 'operator' ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
                 Operator (${operatorSummaries.length})
               </button>
-              <button type="button" onclick="setFilter('rekapSubTab', 'brand')"
-                class="py-1.5 px-1 rounded-xl text-[11px] font-extrabold transition ${state.rekapSubTab === 'brand' ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
-                Per Brand (${allBrandItems.length})
-              </button>
               <button type="button" onclick="setFilter('rekapSubTab', 'semua')"
-                class="py-1.5 px-1 rounded-xl text-[11px] font-extrabold transition ${state.rekapSubTab === 'semua' ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
+                class="py-1.5 px-1 rounded-xl text-[11px] font-extrabold transition ${activeSubTab === 'semua' ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
                 Setoran (${filteredLogs.length})
               </button>
             </div>
-            <button type="button" onclick="openOutputModalFromRekap('${escJsAttr(initialShiftForInput)}','${escJsAttr(initialDivForInput)}')"
+            <button type="button" onclick="openOutputModalFromRekap()"
               class="px-3 py-2.5 rounded-2xl ig-btn-primary text-xs font-extrabold shrink-0">
               + Input
             </button>
           </div>
 
-          ${state.rekapSubTab === "brand" ? `
-            <div class="bg-white p-2.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2.5">
-              <div class="flex items-center justify-between px-0.5">
-                <span class="text-[11px] font-extrabold text-slate-700">Pilih Brand (Divisi Perakitan)</span>
-                <span class="text-[10.5px] font-bold text-[#0095f6]">
-                  ${brandTabTotalOk.toLocaleString("id-ID")} OK • ${brandTabTotalNg.toLocaleString("id-ID")} NG
-                </span>
-              </div>
-              <div class="grid grid-cols-6 gap-1">
-                <button type="button" onclick="setRekapBrandFilter('ALL')"
-                  class="py-1.5 px-1 rounded-xl text-center transition ${state.rekapBrandFilter === 'ALL' ? 'bg-[#0095f6] text-white' : 'bg-[#fafafa] text-slate-700 border border-slate-200/70'}">
-                  <div class="text-[11px] font-black leading-tight">Semua</div>
-                  <div class="text-[9px] font-bold ${state.rekapBrandFilter === 'ALL' ? 'text-sky-100' : 'text-slate-400'}">${allBrandItems.length}</div>
-                </button>
-                ${ASSEMBLY_DIVISIONS.map(code => {
-                  const active = state.rekapBrandFilter === code;
-                  const cnt = brandStats[code] ? brandStats[code].itemSet.size : 0;
-                  return `
-                    <button type="button" onclick="setRekapBrandFilter('${code}')"
-                      class="py-1.5 px-1 rounded-xl text-center transition ${active ? 'bg-[#0095f6] text-white' : 'bg-[#fafafa] text-slate-700 border border-slate-200/70'}">
-                      <div class="text-[11px] font-black leading-tight">${code}</div>
-                      <div class="text-[9px] font-bold ${active ? 'text-sky-100' : 'text-slate-400'}">${cnt}</div>
-                    </button>
-                  `;
-                }).join("")}
-              </div>
-
-              ${availableBrandItemNames.length > 0 ? `
-                <div class="space-y-1 pt-1 border-t border-slate-100">
-                  <div class="text-[10.5px] font-bold text-slate-500 px-0.5">
-                    Pilih Item ${state.rekapBrandFilter !== "ALL" ? `Brand ${esc(state.rekapBrandFilter)}` : ""}:
-                  </div>
-                  <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                    <button type="button" onclick="setRekapItemFilter('ALL')"
-                      class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold shrink-0 transition ${effectiveItemFilter === 'ALL' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}">
-                      Semua Item (${brandFilteredItems.length})
-                    </button>
-                    ${availableBrandItemNames.map(itemName => {
-                      const active = effectiveItemFilter === itemName;
-                      return `
-                        <button type="button" onclick="setRekapItemFilter('${escJsAttr(itemName)}')"
-                          class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase shrink-0 transition ${active ? 'bg-[#0095f6] text-white' : 'bg-sky-50/70 text-slate-800 border border-sky-100'}">
-                          ${esc(itemName)}
-                        </button>
-                      `;
-                    }).join("")}
-                  </div>
-                </div>
-              ` : ""}
-            </div>
-
+          ${activeSubTab === "brand" ? `
             ${shownBrandItems.length === 0 ? `
               <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 p-8 text-center text-xs text-slate-400">
-                Belum ada hasil produksi item pada brand ${state.rekapBrandFilter === "ALL" ? "ini" : `<b>${esc(state.rekapBrandFilter)}</b>`} untuk ${isWeekly ? `periode minggu <b>${esc(weekInfo.shortRangeLabel)}</b>` : "tanggal ini"}.
+                Belum ada hasil produksi <b>${esc(activeDivFilter)}</b> pada brand ${state.rekapBrandFilter === "ALL" ? "ini" : `<b>${esc(state.rekapBrandFilter)}</b>`} untuk ${isWeekly ? `periode minggu <b>${esc(weekInfo.shortRangeLabel)}</b>` : "tanggal ini"}.
               </div>
             ` : `
               <div class="space-y-2.5">
@@ -3679,9 +3859,9 @@
             `}
           ` : filteredLogs.length === 0 ? `
             <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 p-8 text-center text-xs text-slate-400">
-              Belum ada laporan hasil produksi pada ${isWeekly ? `periode minggu <b>${esc(weekInfo.shortRangeLabel)}</b>` : "tanggal dan divisi ini"}.
+              Belum ada laporan hasil produksi <b>${esc(activeDivFilter)}</b> pada ${isWeekly ? `periode minggu <b>${esc(weekInfo.shortRangeLabel)}</b>` : "tanggal dan filter ini"}.
             </div>
-          ` : state.rekapSubTab === "operator" ? `
+          ` : activeSubTab === "operator" ? `
             <div class="space-y-2.5">
               ${operatorSummaries.map(opSum => {
                 const shiftCount = Math.max(1, opSum.shiftRunKeys.size);
@@ -3902,6 +4082,98 @@
       `;
     }
 
+    function renderTargetSectionCard(prodDiv, itemsList, isAdmin) {
+      const meta = getProdDivMeta(prodDiv);
+      const withTargetCount = itemsList.filter(t => Number(t.qty || 0) > 0).length;
+      const divPrefix = state.targetDivFilter !== "ALL" ? `[${state.targetDivFilter}] ` : "";
+
+      return `
+        <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
+          <div class="px-3.5 py-2.5 border-b flex items-center justify-between gap-2 ${meta.headerCls}">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="text-sm font-black">${meta.icon}</span>
+              <span class="text-xs font-black uppercase truncate">${esc(divPrefix + meta.listTitle)}</span>
+            </div>
+            <span class="text-[10.5px] font-extrabold shrink-0">
+              ${itemsList.length} item (${withTargetCount} bertarget)
+            </span>
+          </div>
+
+          ${itemsList.length === 0 ? `
+            <div class="p-6 text-center text-xs text-slate-400">
+              Belum ada ${esc(meta.itemNoun.toLowerCase())}${state.targetDivFilter !== "ALL" ? ` pada divisi <b>${esc(state.targetDivFilter)}</b>` : ""}.
+            </div>
+          ` : `
+            <div class="divide-y divide-slate-100">
+              ${itemsList.map(t => `
+                <div class="px-3 py-2.5 flex items-center justify-between gap-2 text-xs">
+                  <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                    ${getAssemblyDivBadge(t.assemblyDiv || "ALI", "sm")}
+                    <span class="font-extrabold text-slate-900 uppercase truncate">${esc(t.item)}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    ${Number(t.qty || 0) > 0 ? `
+                      <span class="font-black ${meta.qtyTextCls}">${Number(t.qty).toLocaleString("id-ID")} pcs/shift</span>
+                    ` : `
+                      <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-bold">Target belum diisi</span>
+                    `}
+                    ${isAdmin ? `
+                      <button type="button" onclick="openEditTargetModal('${escJsAttr(t.id)}')"
+                        class="px-2 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[10px] font-extrabold">
+                        Edit
+                      </button>
+                      <button type="button" onclick="deleteTarget('${escJsAttr(t.id)}')"
+                        class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-bold">
+                        ✕
+                      </button>
+                    ` : ""}
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function renderMasterTargetListHtml() {
+      const isAdmin = state.user && state.user.role === "Admin";
+      const q = String(state.targetSearch || "").trim().toLowerCase();
+      const prodDivs = ["Sablon", "Cat Semprot", "ROTARI"];
+
+      const filterByAssemblyAndQuery = (t) => {
+        if (state.targetDivFilter !== "ALL" && (t.assemblyDiv || "ALI") !== state.targetDivFilter) {
+          return false;
+        }
+        if (q) {
+          const itemMatch = String(t.item || "").toLowerCase().includes(q);
+          const divMatch = String(t.assemblyDiv || "").toLowerCase().includes(q);
+          if (!itemMatch && !divMatch) return false;
+        }
+        return true;
+      };
+
+      if (state.targetProdDivFilter === "ALL") {
+        return `
+          <div class="space-y-3">
+            ${prodDivs.map(divName => {
+              const divItems = state.targets
+                .filter(t => t.division === divName && filterByAssemblyAndQuery(t))
+                .sort((a, b) => (a.item || "").localeCompare(b.item || ""));
+              return renderTargetSectionCard(divName, divItems, isAdmin);
+            }).join("")}
+          </div>
+        `;
+      }
+
+      const activeDiv = prodDivs.includes(state.targetProdDivFilter) ? state.targetProdDivFilter : "Sablon";
+      const shownTargets = state.targets
+        .filter(t => t.division === activeDiv && filterByAssemblyAndQuery(t))
+        .sort((a, b) => (a.item || "").localeCompare(b.item || ""));
+
+      return renderTargetSectionCard(activeDiv, shownTargets, isAdmin);
+    }
+
     function renderMaster() {
       const isAdmin = state.user && state.user.role === "Admin";
       const groups = [
@@ -3910,6 +4182,13 @@
         { id: "GRUP C", label: "Grup C" },
         { id: "ADMIN", label: "Admin" }
       ];
+      const activeFormAssemblyDiv = state.targetDivFilter === "ALL" ? "ALI" : state.targetDivFilter;
+      const activeFormProdDiv = state.targetProdDivFilter === "ALL" ? "Sablon" : state.targetProdDivFilter;
+      const activeMeta = getProdDivMeta(activeFormProdDiv);
+
+      const assemblyScopedTargets = state.targetDivFilter === "ALL"
+        ? state.targets
+        : state.targets.filter(t => (t.assemblyDiv || "ALI") === state.targetDivFilter);
 
       return `
         <div class="space-y-3">
@@ -3983,86 +4262,108 @@
               ${renderMasterEmployeeListHtml()}
             </div>
           ` : `
+            <!-- FORM TAMBAH / UBAH ITEM & TARGET DI BAGIAN ATAS -->
             ${isAdmin ? `
               <form onsubmit="addTarget(event)" class="bg-white p-3.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2.5">
-                <div class="text-xs font-extrabold uppercase text-slate-800">Tambah / Ubah Item & Target</div>
+                <div class="flex items-center justify-between gap-2">
+                  <div class="text-xs font-extrabold uppercase text-slate-800">${esc(activeMeta.formTitle)}</div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    ${getAssemblyDivBadge(activeFormAssemblyDiv, "sm")}
+                    <span class="px-2 py-0.5 rounded-lg text-[10px] font-black ${activeMeta.badgeCls}">${esc(activeMeta.shortLabel)}</span>
+                  </div>
+                </div>
                 <div class="grid grid-cols-2 gap-2">
                   <div>
-                    <label class="block text-[10px] font-bold text-slate-500 mb-1">Divisi Produksi</label>
-                    <select id="newTgtDiv" class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
-                      <option value="Sablon">Sablon</option>
-                      <option value="Cat Semprot">Cat Semprot</option>
-                      <option value="ROTARI">ROTARI</option>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-1">1. Divisi</label>
+                    <select id="newTgtAssemblyDiv" onchange="if (state.targetDivFilter !== 'ALL') setTargetAssemblyDiv(this.value)"
+                      class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                      ${ASSEMBLY_DIVISIONS.map(d => `<option value="${d}" ${activeFormAssemblyDiv === d ? "selected" : ""}>${d}</option>`).join("")}
                     </select>
                   </div>
                   <div>
-                    <label class="block text-[10px] font-bold text-slate-500 mb-1">Divisi Perakitan</label>
-                    <select id="newTgtAssemblyDiv" class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
-                      ${ASSEMBLY_DIVISIONS.map(d => `<option value="${d}">${d}</option>`).join("")}
+                    <label class="block text-[10px] font-bold text-slate-500 mb-1">2. Bagian</label>
+                    <select id="newTgtDiv" onchange="setTargetProdDiv(this.value)"
+                      class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                      <option value="Sablon" ${activeFormProdDiv === "Sablon" ? "selected" : ""}>Sablon</option>
+                      <option value="Cat Semprot" ${activeFormProdDiv === "Cat Semprot" ? "selected" : ""}>Cat Semprot</option>
+                      <option value="ROTARI" ${activeFormProdDiv === "ROTARI" ? "selected" : ""}>ROTARI</option>
                     </select>
                   </div>
                 </div>
                 <div class="grid grid-cols-3 gap-2">
-                  <input id="newTgtItem" type="text" required placeholder="Nama Item Baku"
+                  <input id="newTgtItem" type="text" required placeholder="${esc(activeMeta.itemPlaceholder)}"
                     class="col-span-2 px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold uppercase" />
-                  <input id="newTgtQty" type="number" min="0" placeholder="Target pcs"
+                  <input id="newTgtQty" type="number" min="0" placeholder="${esc(activeMeta.qtyPlaceholder)}"
                     class="px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold" />
                 </div>
                 <button type="submit" class="w-full py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold">
-                  + Simpan Item & Target
+                  + Simpan ${esc(activeMeta.itemNoun)} & Target
                 </button>
               </form>
             ` : ""}
 
-            <div class="bg-white p-1.5 rounded-2xl border border-[#dbdbdb]/80 grid grid-cols-6 gap-1">
-              ${["ALL", ...ASSEMBLY_DIVISIONS].map(code => `
-                <button type="button" onclick="setFilter('targetDivFilter', '${code}')"
-                  class="py-1.5 rounded-xl text-[11px] font-extrabold transition ${state.targetDivFilter === code ? 'bg-[#0095f6] text-white' : 'text-slate-600 hover:bg-slate-50'}">
-                  ${code === "ALL" ? "Semua" : code}
-                </button>
-              `).join("")}
+            <!-- BARU DAFTAR PILIH (1. DIVISI -> 2. BAGIAN PRODUKSI -> CARI -> DAFTAR) -->
+            <div class="bg-white p-2.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2">
+              <div class="flex items-center justify-between px-0.5">
+                <span class="text-[11px] font-black uppercase tracking-wide text-slate-700">1. Daftar Pilih Divisi</span>
+                <span class="text-[10.5px] font-bold text-[#0095f6]">
+                  ${state.targetDivFilter === "ALL" ? `Semua Divisi (${state.targets.length})` : `Divisi ${esc(state.targetDivFilter)} (${assemblyScopedTargets.length})`}
+                </span>
+              </div>
+              <div class="grid grid-cols-6 gap-1">
+                ${["ALL", ...ASSEMBLY_DIVISIONS].map(code => {
+                  const cnt = code === "ALL"
+                    ? state.targets.length
+                    : state.targets.filter(t => (t.assemblyDiv || "ALI") === code).length;
+                  const active = state.targetDivFilter === code;
+                  return `
+                    <button type="button" onclick="setTargetAssemblyDiv('${code}')"
+                      class="py-2 rounded-xl text-center transition ${active ? 'bg-slate-900 text-white shadow-sm' : 'bg-[#fafafa] border border-slate-200/80 text-slate-700 hover:bg-slate-100'}">
+                      <div class="text-[11px] font-black leading-tight">${code === "ALL" ? "Semua" : code}</div>
+                      <div class="text-[9px] font-bold ${active ? 'text-slate-300' : 'text-slate-400'}">${cnt}</div>
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+
+              <div class="pt-2 border-t border-slate-100 space-y-1.5">
+                <div class="flex items-center justify-between px-0.5">
+                  <span class="text-[11px] font-black uppercase tracking-wide text-slate-700">
+                    2. Bagian Produksi ${state.targetDivFilter !== "ALL" ? `(${esc(state.targetDivFilter)})` : ""}
+                  </span>
+                </div>
+                <div class="grid grid-cols-4 gap-1">
+                  ${["Sablon", "Cat Semprot", "ROTARI"].map(divId => {
+                    const m = getProdDivMeta(divId);
+                    const count = assemblyScopedTargets.filter(t => t.division === divId).length;
+                    const active = state.targetProdDivFilter === divId;
+                    return `
+                      <button type="button" onclick="setTargetProdDiv('${divId}')"
+                        class="py-2 px-1 rounded-xl border text-center transition ${active ? m.activeBtnCls : 'bg-[#fafafa] border-slate-200/70 text-slate-700 hover:bg-slate-100/70'}">
+                        <div class="text-[11px] font-black leading-tight">${m.icon} ${m.shortLabel}</div>
+                        <div class="text-[9.5px] font-bold ${active ? 'text-white/90' : 'text-slate-400'}">${count} item</div>
+                      </button>
+                    `;
+                  }).join("")}
+                  <button type="button" onclick="setTargetProdDiv('ALL')"
+                    class="py-2 px-1 rounded-xl border text-center transition ${state.targetProdDivFilter === 'ALL' ? 'bg-[#0095f6] text-white border-[#0095f6]' : 'bg-[#fafafa] border-slate-200/70 text-slate-700 hover:bg-slate-100/70'}">
+                    <div class="text-[11px] font-black leading-tight">Semua</div>
+                    <div class="text-[9.5px] font-bold ${state.targetProdDivFilter === 'ALL' ? 'text-sky-100' : 'text-slate-400'}">${assemblyScopedTargets.length}</div>
+                  </button>
+                </div>
+              </div>
             </div>
 
-            <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
-              <div class="px-3.5 py-2 bg-[#fafafa] border-b border-slate-100 text-xs font-extrabold uppercase text-slate-700">
-                Master Item & Standar Target
-              </div>
-              ${(() => {
-                const shownTargets = state.targets
-                  .filter(t => state.targetDivFilter === "ALL" || (t.assemblyDiv || "ALI") === state.targetDivFilter)
-                  .sort((a, b) => (a.item || "").localeCompare(b.item || ""));
+            <div class="bg-white p-2.5 rounded-2xl border border-[#dbdbdb]/80">
+              <input type="text" value="${esc(state.targetSearch)}"
+                oninput="handleTargetSearchInput(this.value)"
+                autocomplete="off"
+                placeholder="🔍 Cari ${state.targetProdDivFilter === 'ALL' ? 'item atau casing' : esc(activeMeta.itemNoun.toLowerCase())}${state.targetDivFilter !== 'ALL' ? ` di divisi ${esc(state.targetDivFilter)}` : ''}..."
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold focus:outline-none focus:border-[#0095f6]" />
+            </div>
 
-                if (shownTargets.length === 0) {
-                  return `<div class="p-6 text-center text-xs text-slate-400">Belum ada item terdaftar pada filter ini.</div>`;
-                }
-
-                return `
-                  <div class="divide-y divide-slate-100">
-                    ${shownTargets.map(t => `
-                      <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                        <div class="flex items-center gap-1.5 min-w-0 flex-1">
-                          <span class="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-black shrink-0">${esc(t.assemblyDiv || "ALI")}</span>
-                          <span class="px-1.5 py-0.5 rounded bg-[#0095f6] text-white text-[9px] font-black shrink-0">${esc(t.division)}</span>
-                          <span class="font-extrabold text-slate-900 uppercase truncate">${esc(t.item)}</span>
-                        </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
-                          <span class="font-black text-[#0095f6]">${Number(t.qty || 0) > 0 ? `${Number(t.qty).toLocaleString("id-ID")} pcs` : "-"}</span>
-                          ${isAdmin ? `
-                            <button type="button" onclick="openEditTargetModal('${escJsAttr(t.id)}')"
-                              class="px-2 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[10px] font-extrabold">
-                              Edit
-                            </button>
-                            <button type="button" onclick="deleteTarget('${escJsAttr(t.id)}')"
-                              class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-bold">
-                              ✕
-                            </button>
-                          ` : ""}
-                        </div>
-                      </div>
-                    `).join("")}
-                  </div>
-                `;
-              })()}
+            <div id="masterTargetListArea">
+              ${renderMasterTargetListHtml()}
             </div>
           `}
         </div>
@@ -4682,13 +4983,13 @@
     // --- MODAL INPUT & EDIT HASIL PRODUKSI ---
     function renderOutputUnifiedItemSuggestionsHtml(idx) {
       const ent = state.inputModal?.entries?.[idx];
-      if (!ent) return "";
+      if (!ent || !ent.division) return "";
       const q = String(ent.item || "").trim();
       let matchingItems = q
         ? getMasterItemsForDivision(ent.division, ent.assemblyDivFilter, q)
         : (ent.assemblyDivFilter !== "ALL"
             ? getMasterItemsForDivision(ent.division, ent.assemblyDivFilter, "").slice(0, 6)
-            : getRecentItemsForUnit(ent.division, ent.unitId, "ALL"));
+            : (ent.unitId ? getRecentItemsForUnit(ent.division, ent.unitId, "ALL") : []));
 
       if (!q && matchingItems.length === 0) {
         matchingItems = getMasterItemsForDivision(ent.division, "ALL", "").slice(0, 6);
@@ -4733,11 +5034,14 @@
       const isOperator = state.user && state.user.role === "Operator";
       const modalDate = m.logDate || state.date;
       const rot = getRotationInfo(modalDate);
-      const activeShiftGroup = rot.shiftToGroup[m.shift] || "GRUP A";
-      const groupOps = getEligibleOperatorsForShift(modalDate, m.shift, true);
-      const otherGroupOps = state.operators
-        .filter(o => o.role === "Operator" && o.group !== activeShiftGroup)
-        .sort((a, b) => (a.group || "").localeCompare(b.group || "") || (a.name || "").localeCompare(b.name || ""));
+      const hasShiftSelected = Boolean(m.shift);
+      const activeShiftGroup = hasShiftSelected ? (rot.shiftToGroup[m.shift] || "GRUP A") : "";
+      const groupOps = hasShiftSelected ? getEligibleOperatorsForShift(modalDate, m.shift, true) : [];
+      const otherGroupOps = hasShiftSelected
+        ? state.operators
+            .filter(o => o.role === "Operator" && o.group !== activeShiftGroup)
+            .sort((a, b) => (a.group || "").localeCompare(b.group || "") || (a.name || "").localeCompare(b.name || ""))
+        : [];
       const selectedStaffOp = m.operatorId
         ? state.operators.find(o => sameId(o.id, m.operatorId) && o.role !== "Operator")
         : null;
@@ -4774,7 +5078,8 @@
                   <div class="w-full px-3 py-2.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-black text-slate-900">${esc(m.shift)}</div>
                 ` : `
                   <select onchange="handleOutputModalShiftChange(this.value)"
-                    class="w-full px-2.5 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                    class="w-full px-2.5 py-2.5 rounded-xl border ${!m.shift ? 'border-amber-300 bg-amber-50/40 text-slate-700' : 'border-slate-200 bg-[#fafafa] text-slate-900'} text-xs font-bold">
+                    <option value="" ${!m.shift ? "selected" : ""}>-- Pilih Shift --</option>
                     <option value="PAGI" ${m.shift === "PAGI" ? "selected" : ""}>PAGI</option>
                     <option value="SIANG" ${m.shift === "SIANG" ? "selected" : ""}>SIANG</option>
                     <option value="MALAM" ${m.shift === "MALAM" ? "selected" : ""}>MALAM</option>
@@ -4783,7 +5088,7 @@
               </div>
               <div class="col-span-2">
                 <label class="block text-[10.5px] font-bold text-slate-500 mb-1">
-                  Operator (${esc(activeShiftGroup)} • Shift ${esc(m.shift)})
+                  ${hasShiftSelected ? `Operator (${esc(activeShiftGroup)} • Shift ${esc(m.shift)})` : "Operator"}
                 </label>
                 ${isOperator ? `
                   <div class="w-full px-3 py-2.5 rounded-xl bg-sky-50/70 text-xs font-bold text-slate-900 flex items-center justify-between gap-1">
@@ -4791,9 +5096,9 @@
                     <span class="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-[#0095f6] text-white shrink-0">Terkunci</span>
                   </div>
                 ` : `
-                  <select onchange="state.inputModal.operatorId = this.value"
-                    class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-bold bg-[#fafafa]">
-                    <option value="">-- Pilih Operator (${esc(activeShiftGroup)}) --</option>
+                  <select onchange="state.inputModal.operatorId = this.value" ${!hasShiftSelected ? "disabled" : ""}
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-bold ${!hasShiftSelected ? 'bg-slate-100 text-slate-400' : 'bg-[#fafafa] text-slate-900'}">
+                    <option value="">${hasShiftSelected ? `-- Pilih Operator (${esc(activeShiftGroup)}) --` : "-- Pilih Shift Dulu --"}</option>
                     ${selectedStaffOp ? `
                       <option value="${esc(selectedStaffOp.id)}" selected>${esc(selectedStaffOp.name)} (${esc(selectedStaffOp.role)})</option>
                     ` : ""}
@@ -4814,10 +5119,13 @@
 
             <div class="space-y-3">
               ${m.entries.map((ent, idx) => {
-                const machines = getMachinesForDivision(ent.division);
+                const hasDivSelected = Boolean(ent.division);
+                const machines = hasDivSelected ? getMachinesForDivision(ent.division) : [];
                 const isLockedSchedule = Boolean(ent.lockedBySchedule);
                 const activeDivCode = ent.assemblyDiv || (ent.assemblyDivFilter !== "ALL" ? ent.assemblyDivFilter : "ALL");
-                const matchedTarget = findTargetForLog(ent.division, ent.item, activeDivCode !== "ALL" ? activeDivCode : "");
+                const matchedTarget = hasDivSelected
+                  ? findTargetForLog(ent.division, ent.item, activeDivCode !== "ALL" ? activeDivCode : "")
+                  : null;
 
                 return `
                   <div class="p-3 rounded-2xl border ${m.entries.length > 1 ? 'border-sky-200 bg-sky-50/20' : 'border-slate-200 bg-white'} space-y-2.5">
@@ -4855,7 +5163,8 @@
                         <div>
                           <label class="block text-[10px] font-bold text-slate-500 mb-1">Divisi</label>
                           <select onchange="handleOutputModalDivChange(${idx}, this.value)"
-                            class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                            class="w-full px-2.5 py-2 rounded-xl border ${!hasDivSelected ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-[#fafafa]'} text-xs font-bold">
+                            <option value="" ${!hasDivSelected ? "selected" : ""}>-- Pilih Divisi --</option>
                             <option value="Sablon" ${ent.division === "Sablon" ? "selected" : ""}>Sablon</option>
                             <option value="Cat Semprot" ${ent.division === "Cat Semprot" ? "selected" : ""}>Cat Semprot</option>
                             <option value="ROTARI" ${ent.division === "ROTARI" ? "selected" : ""}>ROTARI</option>
@@ -4863,8 +5172,9 @@
                         </div>
                         <div>
                           <label class="block text-[10px] font-bold text-slate-500 mb-1">Mesin / Pos</label>
-                          <select onchange="handleOutputModalUnitChange(${idx}, this.value)"
-                            class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                          <select onchange="handleOutputModalUnitChange(${idx}, this.value)" ${!hasDivSelected ? "disabled" : ""}
+                            class="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold ${!hasDivSelected ? 'bg-slate-100 text-slate-400' : (!ent.unitId ? 'border-amber-300 bg-amber-50/40 text-slate-700' : 'bg-[#fafafa] text-slate-900')}">
+                            <option value="" ${!ent.unitId ? "selected" : ""}>${hasDivSelected ? "-- Pilih Mesin / Pos --" : "-- Pilih Divisi Dulu --"}</option>
                             ${machines.map(u => `
                               <option value="${esc(u.id)}" ${ent.unitId === u.id ? "selected" : ""}>
                                 ${esc(u.shortCode)} ${ent.division === "ROTARI" ? `- ${esc(u.name)}` : ""}
@@ -4900,7 +5210,7 @@
                           <input type="text" value="${esc(ent.item)}"
                             oninput="handleOutputUnifiedItemInput(${idx}, this.value)"
                             autocomplete="off"
-                            placeholder="Ketik / pilih nama item..."
+                            placeholder="${hasDivSelected ? 'Ketik / pilih nama item...' : 'Pilih divisi terlebih dahulu...'}"
                             class="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-200 bg-white text-xs font-black uppercase focus:outline-none focus:border-[#0095f6]" />
                           ${ent.item ? `
                             <button type="button" onclick="state.inputModal.entries[${idx}].item = ''; state.inputModal.entries[${idx}].assemblyDiv = ''; saveOutputDraft(); render();"
@@ -5046,43 +5356,45 @@
     function renderEditTargetModal() {
       if (!state.editTargetModal) return "";
       const m = state.editTargetModal;
+      const divMeta = getProdDivMeta(m.division);
       return `
         <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <form onsubmit="saveEditTarget(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3.5 shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div>
-                <div class="text-xs font-bold text-[#0095f6]">Database Item & Target</div>
-                <h3 class="font-extrabold text-base text-slate-900">Edit Item & Target</h3>
+                <div class="text-xs font-bold ${divMeta.qtyTextCls}">Database ${esc(divMeta.itemNoun)} & Target</div>
+                <h3 class="font-extrabold text-base text-slate-900">Edit ${esc(divMeta.itemNoun)}</h3>
               </div>
               <button type="button" onclick="closeEditTargetModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
             </div>
             <div class="grid grid-cols-2 gap-2">
               <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">Divisi Produksi</label>
-                <select onchange="state.editTargetModal.division = this.value"
+                <label class="block text-xs font-bold text-slate-600 mb-1">1. Divisi</label>
+                <select onchange="state.editTargetModal.assemblyDiv = this.value"
+                  class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                  ${ASSEMBLY_DIVISIONS.map(d => `<option value="${d}" ${m.assemblyDiv === d ? "selected" : ""}>${d}</option>`).join("")}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">2. Bagian</label>
+                <select onchange="state.editTargetModal.division = this.value; render();"
                   class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
                   <option value="Sablon" ${m.division === "Sablon" ? "selected" : ""}>Sablon</option>
                   <option value="Cat Semprot" ${m.division === "Cat Semprot" ? "selected" : ""}>Cat Semprot</option>
                   <option value="ROTARI" ${m.division === "ROTARI" ? "selected" : ""}>ROTARI</option>
                 </select>
               </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">Divisi Perakitan</label>
-                <select onchange="state.editTargetModal.assemblyDiv = this.value"
-                  class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
-                  ${ASSEMBLY_DIVISIONS.map(d => `<option value="${d}" ${m.assemblyDiv === d ? "selected" : ""}>${d}</option>`).join("")}
-                </select>
-              </div>
             </div>
             <div>
-              <label class="block text-xs font-bold text-slate-600 mb-1">Nama Item Baku</label>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Nama ${esc(divMeta.itemNoun)}</label>
               <input type="text" required value="${esc(m.item)}" oninput="state.editTargetModal.item = this.value"
+                placeholder="${esc(divMeta.itemPlaceholder)}"
                 class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-sm font-bold uppercase" />
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-600 mb-1">Standar Target (pcs / shift)</label>
               <input type="number" min="0" value="${esc(m.qty)}" oninput="state.editTargetModal.qty = this.value"
-                placeholder="0"
+                placeholder="${esc(divMeta.qtyPlaceholder)}"
                 class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-sm font-bold" />
             </div>
             <button type="submit" class="w-full py-3 rounded-xl ig-btn-primary text-xs font-bold">
@@ -5599,6 +5911,9 @@
     window.closeEditOpModal = closeEditOpModal;
     window.saveEditOperator = saveEditOperator;
     window.deleteOperator = deleteOperator;
+    window.setTargetAssemblyDiv = setTargetAssemblyDiv;
+    window.setTargetProdDiv = setTargetProdDiv;
+    window.handleTargetSearchInput = handleTargetSearchInput;
     window.addTarget = addTarget;
     window.openEditTargetModal = openEditTargetModal;
     window.closeEditTargetModal = closeEditTargetModal;
