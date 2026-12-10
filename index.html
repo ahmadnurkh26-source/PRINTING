@@ -1598,6 +1598,11 @@
       showToast(`Jadwal ${state.division} (${formatShortIndoDate(state.date)}) dirilis`, "success");
     }
 
+    function askConfirm(title, message, confirmLabel, onConfirm, confirmArg) {
+      state.confirmModal = { title, message, confirmLabel, onConfirm, confirmArg };
+      render();
+    }
+
     function closeConfirmModal() {
       state.confirmModal = null;
       render();
@@ -2452,12 +2457,29 @@
       );
     }
 
-    async function deleteOutputLog(logId) {
+    function deleteOutputLog(logId) {
+      if (!state.user || state.user.role === "Operator") return;
+      const l = state.logs.find(x => x.id === logId);
+      askConfirm(
+        "Hapus laporan ini?",
+        l ? `${l.item || "-"} • ${Number(l.ok || 0)} OK / ${Number(l.ng || 0)} NG akan dihapus permanen.` : "Laporan akan dihapus permanen.",
+        "Ya, Hapus", "executeDeleteOutputLog", logId
+      );
+    }
+
+    async function executeDeleteOutputLog(logId) {
+      state.confirmModal = null;
       if (!state.user || state.user.role === "Operator") return;
       state.logs = state.logs.filter(l => l.id !== logId);
       render();
       await removeDocFromDb("logs", logId);
       showToast("Laporan dihapus");
+    }
+
+    function csvCell(v) {
+      let t = String(v === undefined || v === null ? "" : v);
+      if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+      return `"${t.replace(/"/g, '""')}"`;
     }
 
     function exportRekapCSV() {
@@ -2497,15 +2519,15 @@
         `"${formatShortIndoDate(l.date).split(",")[0]}"`,
         l.division,
         l.shift,
-        `"${String(l.unitName || l.unitId).replace(/"/g, '""')}"`,
+        csvCell(l.unitName || l.unitId),
         l.operatorId,
-        `"${String(l.operatorName || "").replace(/"/g, '""')}"`,
-        resolveLogBrand(l),
-        `"${String(l.item || "").replace(/"/g, '""')}"`,
+        csvCell(l.operatorName),
+        csvCell(resolveLogBrand(l)),
+        csvCell(l.item),
         l.ok || 0,
         l.ng || 0,
-        `"${String(l.rejectType || "").replace(/"/g, '""')}"`,
-        `"${String(l.note || "").replace(/"/g, '""')}"`
+        csvCell(l.rejectType),
+        csvCell(l.note)
       ]);
 
       const brandSuffix = state.rekapBrandFilter !== "ALL" ? `_${state.rekapBrandFilter}` : "";
@@ -2600,11 +2622,22 @@
       showToast("Data karyawan diperbarui", "success");
     }
 
-    async function deleteOperator(opId) {
+    function deleteOperator(opId) {
       if (sameId(opId, "ADM-001")) {
         showToast("Akun Admin utama tidak dapat dihapus", "error");
         return;
       }
+      const o = state.operators.find(x => sameId(x.id, opId));
+      askConfirm(
+        "Hapus karyawan ini?",
+        `${o ? o.name : opId} akan dihapus dari daftar karyawan.`,
+        "Ya, Hapus", "executeDeleteOperator", String(opId)
+      );
+    }
+
+    async function executeDeleteOperator(opId) {
+      state.confirmModal = null;
+      if (sameId(opId, "ADM-001")) return;
       const isSeed = DEFAULT_SEED_OPERATORS.some(s => sameId(s.id, opId));
       if (isSeed) {
         markSeedIdDeleted(opId);
@@ -2775,7 +2808,17 @@
       showToast(`[${payload.assemblyDiv} • ${payload.division}] ${payload.item} diperbarui`, "success");
     }
 
-    async function deleteTarget(tgtId) {
+    function deleteTarget(tgtId) {
+      const t = state.targets.find(x => x.id === tgtId);
+      askConfirm(
+        "Hapus item target?",
+        `${t && t.item ? t.item : "Item target"} akan dihapus permanen.`,
+        "Ya, Hapus", "executeDeleteTarget", tgtId
+      );
+    }
+
+    async function executeDeleteTarget(tgtId) {
+      state.confirmModal = null;
       state.targets = state.targets.filter(t => t.id !== tgtId);
       render();
       await removeDocFromDb("targets", tgtId);
@@ -3254,6 +3297,30 @@
       `;
     }
 
+    function renderOperatorCompactCell(unit, myShift, u, uNameLower) {
+      const sc = state.schedules[getScheduleDocId(state.date, state.division, myShift, unit.id)];
+      const opObj = sc && sc.operatorId ? state.operators.find(o => sameId(o.id, sc.operatorId)) : null;
+      const opName = opObj ? opObj.name : (sc && sc.operatorNameRaw ? sc.operatorNameRaw : "");
+      const firstName = String(opName || "").trim().split(/\s+/)[0];
+      const isMe = isMyScheduleCell(sc, u, uNameLower);
+      const off = sc && sc.status === "OFF";
+      const setup = isScheduleSetup(sc);
+      return `
+        <div id="op-unit-row-${esc(unit.id)}"
+          class="rounded-lg border px-1.5 py-1 ${isMe ? 'bg-sky-50 border-[#0095f6] ring-1 ring-[#0095f6]' : 'bg-white border-slate-200'} ${off ? 'opacity-60' : ''}">
+          <div class="flex items-center justify-between gap-1">
+            <span class="px-1.5 rounded-md text-[10px] font-black leading-[16px] shrink-0 ${isMe ? 'bg-[#0095f6] text-white' : (setup ? 'bg-purple-600 text-white' : 'bg-slate-100 text-slate-700')}">${esc(unit.shortCode)}</span>
+            <span class="text-[9.5px] font-bold truncate ${isMe ? 'text-[#0095f6]' : (firstName ? 'text-slate-600' : 'text-slate-300')}">${firstName ? esc(firstName) : "—"}</span>
+          </div>
+          ${off
+            ? '<div class="text-[10px] font-extrabold text-slate-400 leading-tight mt-0.5">OFF</div>'
+            : (sc && sc.item)
+              ? `<div class="text-[10px] font-black text-slate-900 uppercase leading-tight break-words line-clamp-2 mt-0.5">${esc(sc.item)}</div>`
+              : '<div class="text-[10px] text-slate-300 leading-tight mt-0.5">-</div>'}
+        </div>
+      `;
+    }
+
     function renderOperatorDashboard() {
       const u = state.user;
       const uNameLower = String(u.name || "").trim().toLowerCase();
@@ -3287,6 +3354,34 @@
             </div>
             <button type="button" onclick="stepDate(1)" class="w-10 h-10 rounded-xl ig-btn-secondary font-black shrink-0">▶</button>
           </div>
+
+          <section class="space-y-2">
+            <div class="flex items-center justify-between px-1">
+              <h2 class="text-sm font-black text-slate-900">Jadwal Shift ${esc(myShift)} • ${esc(state.division)}</h2>
+              <span class="text-[11px] font-bold text-slate-500">${units.length} unit</span>
+            </div>
+            ${lines.length > 1 ? `
+              <div class="grid ${lines.length === 2 ? 'grid-cols-2' : 'grid-cols-3'} gap-1.5 items-start">
+                ${lines.map(ln => {
+                  const groupUnits = units.filter(x => x.line === ln);
+                  const hasMine = groupUnits.some(isMine);
+                  return `
+                    <div class="min-w-0 flex flex-col gap-1.5">
+                      <div class="py-1.5 px-1 rounded-xl text-center ${hasMine ? 'bg-[#0095f6] text-white' : 'bg-slate-100 text-slate-700'}">
+                        <div class="text-[11px] font-black uppercase tracking-wide leading-tight">${esc(ln)}</div>
+                        ${hasMine ? '<div class="text-[8.5px] font-bold text-sky-100 leading-tight">Mesin Anda</div>' : ''}
+                      </div>
+                      ${groupUnits.map(x => renderOperatorCompactCell(x, myShift, u, uNameLower)).join("")}
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            ` : `
+              <div class="grid grid-cols-3 gap-1.5">
+                ${units.map(x => renderOperatorCompactCell(x, myShift, u, uNameLower)).join("")}
+              </div>
+            `}
+          </section>
 
           <section class="space-y-2">
             <div class="flex items-center justify-between px-1">
@@ -3336,35 +3431,6 @@
             </section>
           ` : ""}
 
-          <section class="space-y-2.5">
-            <div class="flex items-center justify-between px-1">
-              <h2 class="text-sm font-black text-slate-900">Jadwal Shift ${esc(myShift)} • ${esc(state.division)}</h2>
-              <span class="text-[11px] font-bold text-slate-500">${units.length} unit</span>
-            </div>
-            ${lines.length > 1 ? `
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-1.5 items-start">
-                ${lines.map(ln => {
-                  const groupUnits = units.filter(x => x.line === ln);
-                  const hasMine = groupUnits.some(isMine);
-                  return `
-                    <div class="min-w-0 flex flex-col gap-1.5">
-                      <div class="py-1.5 px-2.5 rounded-xl flex sm:block items-center justify-between text-center ${hasMine ? 'bg-[#0095f6] text-white' : 'bg-slate-100 text-slate-700'}">
-                        <div class="text-[11px] font-black uppercase tracking-wide leading-tight">${esc(ln)}</div>
-                        ${hasMine ? '<div class="text-[9px] font-bold text-sky-100 leading-tight">Mesin Anda</div>' : ''}
-                      </div>
-                      <div class="grid grid-cols-2 sm:grid-cols-1 gap-1.5">
-                        ${groupUnits.map(x => renderOperatorGlobalCell(x, myShift, u, uNameLower)).join("")}
-                      </div>
-                    </div>
-                  `;
-                }).join("")}
-              </div>
-            ` : `
-              <div class="grid grid-cols-2 gap-2">
-                ${units.map(x => renderOperatorGlobalCell(x, myShift, u, uNameLower)).join("")}
-              </div>
-            `}
-          </section>
         </div>
       `;
     }
@@ -5421,7 +5487,7 @@
                 class="py-2.5 rounded-xl ig-btn-secondary text-xs font-extrabold">
                 Batal
               </button>
-              <button type="button" onclick="${esc(c.onConfirm)}()"
+              <button type="button" onclick="${esc(c.onConfirm)}(${c.confirmArg !== undefined ? `'${escJsAttr(c.confirmArg)}'` : ""})"
                 class="py-2.5 rounded-xl bg-rose-600 text-white text-xs font-extrabold">
                 ${esc(c.confirmLabel || "Ya, Lanjutkan")}
               </button>
@@ -5787,7 +5853,7 @@
           snap.forEach(d => { map[d.id] = d.data(); });
           state.machineSetups = map;
           saveLocalBackup();
-          if (state.user && !state.calendarModal && !state.cellModal && !state.setupModal) render();
+          if (state.user && !state.calendarModal && !state.cellModal && !state.setupModal && !state.inputModal && !state.moveMachineModal) render();
         }, err => handleSnapshotError("machine_setups", err));
 
         onSnapshot(collection(db, "releases"), snap => {
@@ -5795,6 +5861,7 @@
           snap.forEach(d => { map[d.id] = d.data(); });
           state.releases = map;
           saveLocalBackup();
+          if (state.user && !state.calendarModal && !state.cellModal && !state.setupModal && !state.inputModal && !state.moveMachineModal) render();
         }, err => handleSnapshotError("releases", err));
 
         onSnapshot(collection(db, "logs"), snap => {
