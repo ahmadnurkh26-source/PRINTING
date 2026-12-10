@@ -3337,17 +3337,17 @@
       const sc = state.schedules[getScheduleDocId(state.date, state.division, myShift, unit.id)];
       const opObj = sc && sc.operatorId ? state.operators.find(o => sameId(o.id, sc.operatorId)) : null;
       const opName = opObj ? opObj.name : (sc && sc.operatorNameRaw ? sc.operatorNameRaw : "");
-      const firstName = String(opName || "").trim().split(/\s+/)[0];
+      const fullName = String(opName || "").trim();
       const isMe = isMyScheduleCell(sc, u, uNameLower);
       const off = sc && sc.status === "OFF";
       const setup = isScheduleSetup(sc);
       return `
         <div id="op-unit-row-${esc(unit.id)}"
           class="rounded-lg border px-1.5 py-1 ${isMe ? 'bg-sky-50 border-[#0095f6] ring-1 ring-[#0095f6]' : 'bg-white border-slate-200'} ${off ? 'opacity-60' : ''}">
-          <div class="flex items-center justify-between gap-1">
+          <div class="flex items-center">
             <span class="px-1.5 rounded-md text-[10px] font-black leading-[16px] shrink-0 ${isMe ? 'bg-[#0095f6] text-white' : (setup ? 'bg-purple-600 text-white' : 'bg-slate-100 text-slate-700')}">${esc(unit.shortCode)}</span>
-            <span class="text-[9.5px] font-bold truncate ${isMe ? 'text-[#0095f6]' : (firstName ? 'text-slate-600' : 'text-slate-300')}">${firstName ? esc(firstName) : "—"}</span>
           </div>
+          <div class="text-[10px] font-bold leading-tight break-words line-clamp-2 mt-0.5 ${isMe ? 'text-[#0095f6]' : (fullName ? 'text-slate-600' : 'text-slate-300')}">${fullName ? esc(fullName) : "—"}</div>
           ${off
             ? '<div class="text-[10px] font-extrabold text-slate-400 leading-tight mt-0.5">OFF</div>'
             : (sc && sc.item)
