@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>PRINTING - Manajemen Produksi</title>
   <script>
     // Diagnostik: tampilkan error milik aplikasi di layar (berguna di ponsel tanpa console).
@@ -2505,6 +2505,13 @@
       showToast("Laporan dihapus");
     }
 
+    // Nama mesin selalu diambil dari daftar mesin terbaru (berdasarkan ID),
+    // sehingga laporan lama ikut berganti jika nama mesin diubah.
+    function getLogUnitName(l) {
+      const unit = getMachinesForDivision(l.division).find(m => m.id === l.unitId);
+      return unit ? unit.name : (l.unitName || l.unitId);
+    }
+
     function csvCell(v) {
       let t = String(v === undefined || v === null ? "" : v);
       if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
@@ -2548,7 +2555,7 @@
         `"${formatShortIndoDate(l.date).split(",")[0]}"`,
         l.division,
         l.shift,
-        csvCell(l.unitName || l.unitId),
+        csvCell(getLogUnitName(l)),
         l.operatorId,
         csvCell(l.operatorName),
         csvCell(resolveLogBrand(l)),
@@ -3445,7 +3452,7 @@
                   <div class="px-3.5 py-2.5 flex items-center justify-between gap-2">
                     <div class="min-w-0">
                       <div class="text-xs font-black text-slate-900 uppercase truncate">${esc(l.item)}</div>
-                      <div class="text-[11px] font-semibold text-slate-500 truncate">${esc(l.unitName || l.unitId)}${l.note ? ` • ${esc(l.note)}` : ""}</div>
+                      <div class="text-[11px] font-semibold text-slate-500 truncate">${esc(getLogUnitName(l))}${l.note ? ` • ${esc(l.note)}` : ""}</div>
                     </div>
                     <div class="flex items-center gap-2 shrink-0">
                       <div class="text-right">
@@ -3915,7 +3922,7 @@
                               <span class="text-[10px] font-black text-slate-400">${idx + 1}.</span>
                               ${isWeekly ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9.5px] font-extrabold">${formatShortIndoDate(l.date)}</span>` : ""}
                               <span class="px-1.5 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[9.5px] font-extrabold">${esc(l.shift)}</span>
-                              <span class="font-extrabold text-slate-800">${esc(l.unitName || l.unitId)}</span>
+                              <span class="font-extrabold text-slate-800">${esc(getLogUnitName(l))}</span>
                               <span class="text-slate-400">•</span>
                               <span class="font-bold text-slate-700">${esc(l.operatorName || l.operatorId)}</span>
                             </div>
@@ -4002,7 +4009,7 @@
                                 <span class="text-[10px] font-black text-slate-400">${idx + 1}.</span>
                                 ${isWeekly ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9.5px] font-extrabold">${formatShortIndoDate(l.date)}</span>` : ""}
                                 <span class="px-1.5 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[9px] font-extrabold">${esc(l.shift)}</span>
-                                <span class="font-extrabold text-slate-800">${esc(l.unitName || l.unitId)}</span>
+                                <span class="font-extrabold text-slate-800">${esc(getLogUnitName(l))}</span>
                                 ${l.assemblyDiv ? `<span class="px-1.5 py-[0.5px] rounded bg-slate-800 text-white text-[9px] font-black">${esc(l.assemblyDiv)}</span>` : ""}
                                 <span class="font-black text-slate-900 uppercase">${esc(l.item)}</span>
                               </div>
@@ -4059,7 +4066,7 @@
                           ${isWeekly ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 text-[9.5px] font-extrabold">${formatShortIndoDate(l.date)}</span>` : ""}
                           <span class="px-1.5 py-0.5 rounded bg-[#0095f6] text-white text-[9.5px] font-black">${esc(l.division)}</span>
                           <span class="px-1.5 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[9.5px] font-extrabold">${esc(l.shift)}</span>
-                          <span class="font-extrabold text-slate-800">${esc(l.unitName || l.unitId)}</span>
+                          <span class="font-extrabold text-slate-800">${esc(getLogUnitName(l))}</span>
                           ${l.assemblyDiv ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-black">${esc(l.assemblyDiv)}</span>` : ""}
                         </div>
                         <div class="font-black text-slate-900 uppercase">${esc(l.item)}</div>
@@ -5783,7 +5790,8 @@
           collection: fsMod.collection,
           doc: fsMod.doc,
           setDoc: fsMod.setDoc,
-          deleteDoc: fsMod.deleteDoc
+          deleteDoc: fsMod.deleteDoc,
+          writeBatch: fsMod.writeBatch
         };
 
         const app = initializeApp(CUSTOM_FIREBASE_CONFIG);
