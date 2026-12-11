@@ -128,7 +128,6 @@
     const DELETED_SEEDS_KEY = "printing_deleted_seed_ops_v1";
     const LOCAL_BACKUP_KEY = "printing_local_backup_v1";
     const OUTPUT_DRAFT_KEY = "printing_output_draft_v1";
-    const MASTER_CACHE_TTL_MS = 10 * 60 * 1000; // Cache data master selama 10 menit
 
     // --- DAFTAR UNIT MESIN TETAP ---
     const SABLON_MACHINES = [
@@ -323,33 +322,14 @@
       }
     }
 
-    function saveLocalBackup(updateMasterTimestamp = false) {
+    function saveLocalBackup() {
       try {
-        const today = getLocalTodayStr();
-        const minKeep = shiftDateStr(today, -14);
-        const maxKeep = shiftDateStr(today, 14);
-        const prunedSchedules = {};
-        Object.keys(state.schedules || {}).forEach(k => {
-          const sc = state.schedules[k];
-          if (sc && sc.date >= minKeep && sc.date <= maxKeep) {
-            prunedSchedules[k] = sc;
-          }
-        });
-        const prunedLogs = (state.logs || [])
-          .filter(l => l && l.date >= minKeep && l.date <= maxKeep)
-          .slice(0, 500);
-
-        if (updateMasterTimestamp) {
-          state.masterFetchedAt = Date.now();
-        }
-
         const payload = {
-          masterFetchedAt: state.masterFetchedAt || 0,
           operators: state.operators,
-          schedules: prunedSchedules,
+          schedules: state.schedules,
           machineSetups: state.machineSetups,
           releases: state.releases,
-          logs: prunedLogs,
+          logs: state.logs,
           targets: state.targets
         };
         localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify(payload));
@@ -526,14 +506,6 @@
 
     // --- STATE UTAMA APLIKASI ---
     const initialBackup = loadLocalBackup();
-    const initialOperators = mergeWithDefaultSeeds(initialBackup?.operators || []);
-    const hasFreshMasterCache = Boolean(
-      initialBackup &&
-      initialBackup.masterFetchedAt &&
-      (Date.now() - Number(initialBackup.masterFetchedAt) < MASTER_CACHE_TTL_MS) &&
-      initialOperators.length > DEFAULT_SEED_OPERATORS.length
-    );
-
     const state = {
       user: loadSavedSession(),
       loginQuery: "",
@@ -541,8 +513,7 @@
       loginSelectedUser: null,
       loginPinInput: "",
       loginError: "",
-      operatorsLoading: !hasFreshMasterCache,
-      masterFetchedAt: Number(initialBackup?.masterFetchedAt || 0),
+      operatorsLoading: true,
       activeTab: "jadwal",
       date: getLocalTodayStr(),
       division: "Sablon",
@@ -565,7 +536,7 @@
       targetDivFilter: "ALL",
       targetProdDivFilter: "Sablon",
       targetSearch: "",
-      operators: initialOperators,
+      operators: mergeWithDefaultSeeds(initialBackup?.operators || []),
       schedules: initialBackup?.schedules || {},
       machineSetups: initialBackup?.machineSetups || {},
       releases: initialBackup?.releases || {},
@@ -652,7 +623,6 @@
         state.rekapDivFilter = (state.division && state.division !== "ALL") ? state.division : "Sablon";
       }
       state.activeTab = tabId;
-      ensureDateInSyncWindow();
       render();
     }
 
@@ -664,7 +634,6 @@
     function setRekapPeriodMode(mode) {
       state.rekapPeriodMode = mode === "daily" ? "daily" : "weekly";
       state.rekapWeekDayFilter = "ALL";
-      ensureDateInSyncWindow();
       render();
     }
 
@@ -1212,12 +1181,10 @@
       if (state.user.role === "Operator") {
         autoFocusOperatorDivision(true);
       }
-      subscribeWindowedCollections(true);
       render();
     }
 
     function logoutUser() {
-      stopWindowedListeners();
       state.user = null;
       state.loginQuery = "";
       state.loginGroupFilter = "";
@@ -2535,10 +2502,7 @@
         } else {
           state.logs.unshift(logObj);
         }
-        const payloadForDb = fb && fb.serverTimestamp && !isEdit
-          ? { ...logObj, serverCreatedAt: fb.serverTimestamp() }
-          : logObj;
-        toPersist.push({ logId, logObj: payloadForDb });
+        toPersist.push({ logId, logObj });
       });
 
       clearOutputDraft();
@@ -4624,23 +4588,29 @@
             </div>
 
             <div class="px-3 py-2 rounded-2xl bg-[#fafafa] border border-slate-200/80 space-y-1 text-[10.5px]">
-              <div class="flex items-center justify-between text-slate-600 font-bold">
-                <span>${isRekapWeekly ? `Minggu terpilih: ${esc(weekInfo.shortRangeLabel)}` : `Terpilih: ${formatShortIndoDate(state.date)}`}</span>
-                <span>${esc(rot.rangeLabel)}</span>
+              <div class="flex items-center justify-between text-slate-600 font-bold gap-2">
+                <span class="truncate">
+                  ${isRekapWeekly
+                    ? `Minggu: <b class="text-slate-900">${esc(weekInfo.shortRangeLabel)}</b>`
+                    : `Dipilih: <b class="text-slate-900">${formatShortIndoDate(state.date)}</b>`}
+                </span>
+                <div class="flex items-center gap-2.5 shrink-0">
+                  <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#0095f6]"></span>Jadwal</span>
+                  <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>Hasil</span>
+                </div>
               </div>
-              <div class="flex items-center gap-3 text-[10px] font-semibold text-slate-500">
-                <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#0095f6]"></span> Ada Jadwal</span>
-                <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500"></span> Ada Laporan Hasil</span>
+              <div class="text-[#0095f6] font-extrabold">
+                Pagi: ${esc(rot.shiftToGroup.PAGI)} • Siang: ${esc(rot.shiftToGroup.SIANG)} • Malam: ${esc(rot.shiftToGroup.MALAM)}
               </div>
             </div>
 
             <div class="grid grid-cols-2 gap-2">
               <button type="button" onclick="selectCalendarDate('${todayStr}')"
-                class="py-2.5 rounded-2xl ig-btn-primary text-xs font-extrabold">
-                ${isRekapWeekly ? "Minggu Ini" : "Ke Hari Ini"}
+                class="py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold">
+                ${isRekapWeekly ? "Minggu Ini" : `Hari Ini (${formatShortIndoDate(todayStr)})`}
               </button>
               <button type="button" onclick="closeCalendarModal()"
-                class="py-2.5 rounded-2xl ig-btn-secondary text-xs font-extrabold">
+                class="py-2.5 rounded-xl ig-btn-secondary text-xs font-extrabold">
                 Tutup
               </button>
             </div>
@@ -4649,1005 +4619,941 @@
       `;
     }
 
-    // --- HELPER PENCARIAN ITEM TERPADU (MODAL SEL JADWAL & INPUT HASIL) ---
+    // --- MODAL EDIT JADWAL SEL MESIN (ITEM & DIVISI TERPADU) ---
     function renderCellUnifiedItemSuggestionsHtml() {
+      if (!state.cellModal) return "";
       const m = state.cellModal;
-      if (!m) return "";
-      const q = String(m.item || "").trim();
-      const qUp = normalizeItemName(q);
-      const aFilter = m.assemblyDivFilter || "ALL";
-      const allInDiv = getMasterItemsForDivision(m.division, "ALL", "");
-      const filteredMaster = getMasterItemsForDivision(m.division, aFilter, q);
-      const recentList = !q ? getRecentItemsForUnit(m.division, m.unitId, aFilter) : [];
+      const q = normalizeItemName(m.item);
+      const matchingItems = q
+        ? getMasterItemsForDivision(m.division, m.assemblyDivFilter, q)
+        : (m.assemblyDivFilter !== "ALL"
+            ? getMasterItemsForDivision(m.division, m.assemblyDivFilter, "").slice(0, 6)
+            : getRecentItemsForUnit(m.division, m.unitId, "ALL"));
 
-      const exactMatch = qUp
-        ? allInDiv.find(x => x.item === qUp && (aFilter === "ALL" || x.assemblyDiv === aFilter))
-        : null;
+      const exactExists = q && getMasterItemsForDivision(m.division, "ALL", "").some(
+        x => x.item === q && (m.assemblyDivFilter === "ALL" || x.assemblyDiv === m.assemblyDivFilter)
+      );
 
-      let html = "";
-      if (!q && recentList.length > 0) {
-        html += `
-          <div class="px-3 pt-2 pb-1 bg-amber-50/70 border-b border-amber-100">
-            <div class="text-[9.5px] font-extrabold uppercase text-amber-700 mb-1">Sering Dikerjakan di ${esc(m.unitName)}</div>
-            <div class="flex flex-wrap gap-1 pb-1">
-              ${recentList.map(r => `
-                <button type="button" onclick="selectCellMasterItem('${escJsAttr(r.assemblyDiv)}','${escJsAttr(r.item)}')"
-                  class="px-2 py-1 rounded-lg bg-white border border-amber-200 text-[10px] font-extrabold text-slate-800 hover:bg-amber-100/60 flex items-center gap-1">
-                  ${r.assemblyDiv ? getAssemblyDivBadge(r.assemblyDiv, "xs") : ""}
-                  <span>${esc(r.item)}</span>
+      if (matchingItems.length === 0 && (!q || exactExists)) return "";
+
+      return `
+        <div class="space-y-1 pt-1">
+          ${matchingItems.length > 0 ? `
+            <div class="max-h-28 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white">
+              ${matchingItems.map(it => `
+                <button type="button" onclick="selectCellMasterItem('${escJsAttr(it.assemblyDiv)}','${escJsAttr(it.item)}')"
+                  class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-sky-50 transition">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    ${it.assemblyDiv ? getAssemblyDivBadge(it.assemblyDiv, "sm") : ""}
+                    <span class="text-xs font-extrabold text-slate-900 uppercase truncate">${esc(it.item)}</span>
+                  </div>
+                  <span class="text-[10px] font-extrabold text-[#0095f6] shrink-0">Pilih</span>
                 </button>
               `).join("")}
             </div>
-          </div>
-        `;
-      }
-
-      if (filteredMaster.length > 0) {
-        html += filteredMaster.slice(0, 24).map(it => {
-          const isSelected = qUp === it.item && (!m.assemblyDiv || m.assemblyDiv === it.assemblyDiv);
-          return `
-            <button type="button" onclick="selectCellMasterItem('${escJsAttr(it.assemblyDiv)}','${escJsAttr(it.item)}')"
-              class="w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition ${isSelected ? 'bg-sky-50' : 'hover:bg-slate-50'}">
-              <div class="flex items-center gap-1.5 min-w-0">
-                ${it.assemblyDiv ? getAssemblyDivBadge(it.assemblyDiv, "sm") : `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[9px] font-bold">UMUM</span>`}
-                <span class="text-xs font-extrabold text-slate-900 uppercase truncate">${esc(it.item)}</span>
-              </div>
-              <span class="text-[10px] font-bold ${it.qty > 0 ? 'text-[#0095f6]' : 'text-slate-400'} shrink-0">
-                ${it.qty > 0 ? `${it.qty.toLocaleString("id-ID")} pcs` : "Pilih"}
-              </span>
-            </button>
-          `;
-        }).join("");
-      } else if (!qUp) {
-        html += `<div class="p-3 text-center text-[11px] text-slate-400">Belum ada daftar item${aFilter !== "ALL" ? ` di divisi <b>${esc(aFilter)}</b>` : ""}. Ketik nama item di atas.</div>`;
-      }
-
-      if (qUp && !exactMatch) {
-        const targetDivLabel = m.assemblyDiv || (aFilter !== "ALL" ? aFilter : "ALI");
-        html += `
-          <div class="p-2 bg-sky-50/80 border-t border-sky-100">
+          ` : ""}
+          ${q && !exactExists ? `
             <button type="button" onclick="registerNewMasterItemFromCell()"
-              class="w-full py-1.5 px-2.5 rounded-lg bg-[#0095f6] text-white text-[10.5px] font-extrabold flex items-center justify-center gap-1.5">
-              <span>+ Tambah "${esc(qUp)}" ke Master [${esc(targetDivLabel)}]</span>
+              class="w-full py-1.5 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-extrabold hover:bg-emerald-100 transition">
+              + Simpan Item Baru "[${esc(m.assemblyDiv || (m.assemblyDivFilter !== 'ALL' ? m.assemblyDivFilter : 'ALI'))}] ${esc(q)}" ke Master
             </button>
-          </div>
-        `;
-      }
-
-      return html;
+          ` : ""}
+        </div>
+      `;
     }
 
-    function renderOutputUnifiedItemSuggestionsHtml(idx = 0) {
-      const m = state.inputModal;
-      const ent = m?.entries?.[idx];
-      if (!m || !ent || ent.lockedBySchedule) return "";
-      const q = String(ent.item || "").trim();
-      const qUp = normalizeItemName(q);
-      const aFilter = ent.assemblyDivFilter || "ALL";
-      const allInDiv = getMasterItemsForDivision(ent.division, "ALL", "");
-      const filteredMaster = getMasterItemsForDivision(ent.division, aFilter, q);
-      const recentList = !q ? getRecentItemsForUnit(ent.division, ent.unitId, aFilter) : [];
+    function renderCellModal() {
+      if (!state.cellModal) return "";
+      const m = state.cellModal;
+      const availableOps = getEligibleOperatorsForShift(m.date, m.shift, false, m.operatorId);
+      const totalGroupOps = getEligibleOperatorsForShift(m.date, m.shift, true).length;
+      const prevSrc = getPreviousShiftSource(m.date, m.division, m.shift, m.unitId);
+      const activeDivCode = m.assemblyDiv || (m.assemblyDivFilter !== "ALL" ? m.assemblyDivFilter : "ALL");
+      const moveInfo = getScheduleMoveDisplay(m);
 
-      const exactMatch = qUp
-        ? allInDiv.find(x => x.item === qUp && (aFilter === "ALL" || x.assemblyDiv === aFilter))
-        : null;
-
-      let html = "";
-      if (!q && recentList.length > 0) {
-        html += `
-          <div class="px-2.5 pt-1.5 pb-1 bg-amber-50/70 border-b border-amber-100">
-            <div class="text-[9px] font-extrabold uppercase text-amber-700 mb-1">Sering di ${esc(ent.unitShort || ent.unitName)}</div>
-            <div class="flex flex-wrap gap-1 pb-0.5">
-              ${recentList.map(r => `
-                <button type="button" onclick="selectOutputMasterItem(${idx},'${escJsAttr(r.assemblyDiv)}','${escJsAttr(r.item)}')"
-                  class="px-2 py-0.5 rounded-lg bg-white border border-amber-200 text-[10px] font-extrabold text-slate-800 flex items-center gap-1">
-                  ${r.assemblyDiv ? getAssemblyDivBadge(r.assemblyDiv, "xs") : ""}
-                  <span>${esc(r.item)}</span>
-                </button>
-              `).join("")}
+      return `
+        <div class="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-3 pt-6 overflow-y-auto">
+          <form onsubmit="saveCellSchedule(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <div class="text-xs font-bold text-[#0095f6]">${esc(m.division)} • ${esc(m.shift)} (${esc(m.group)})</div>
+                <h3 class="font-extrabold text-base text-slate-900">${esc(m.unitName)}</h3>
+              </div>
+              <button type="button" onclick="closeCellModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
             </div>
-          </div>
-        `;
-      }
 
-      if (filteredMaster.length > 0) {
-        html += filteredMaster.slice(0, 24).map(it => {
-          const isSelected = qUp === it.item && (!ent.assemblyDiv || ent.assemblyDiv === it.assemblyDiv);
-          return `
-            <button type="button" onclick="selectOutputMasterItem(${idx},'${escJsAttr(it.assemblyDiv)}','${escJsAttr(it.item)}')"
-              class="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 transition ${isSelected ? 'bg-sky-50' : 'hover:bg-slate-50'}">
-              <div class="flex items-center gap-1.5 min-w-0">
-                ${it.assemblyDiv ? getAssemblyDivBadge(it.assemblyDiv, "sm") : `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[9px] font-bold">UMUM</span>`}
-                <span class="text-xs font-extrabold text-slate-900 uppercase truncate">${esc(it.item)}</span>
+            ${(moveInfo.movedIn || moveInfo.movedOut) ? `
+              <div class="p-2.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-start justify-between gap-2 text-[11px]">
+                <div class="space-y-0.5 text-amber-900">
+                  <div class="font-black">⇄ Riwayat Pindah Mesin Operator</div>
+                  ${moveInfo.movedIn ? `
+                    <div><b>${esc(moveInfo.movedIn.operatorName || "Operator")}</b> pindah dari <b>${esc(moveInfo.movedIn.fromUnitShort)}</b>${moveInfo.movedIn.reason ? ` (${esc(moveInfo.movedIn.reason)})` : ""}</div>
+                  ` : ""}
+                  ${moveInfo.movedOut ? `
+                    <div><b>${esc(moveInfo.movedOut.operatorName || "Operator")}</b> pindah ke <b>${esc(moveInfo.movedOut.toUnitShort)}</b>${moveInfo.movedOut.reason ? ` (${esc(moveInfo.movedOut.reason)})` : ""}</div>
+                  ` : ""}
+                </div>
+                <button type="button" onclick="clearCellMoveInfo()"
+                  class="px-2 py-1 rounded-lg bg-white border border-amber-300 text-amber-800 text-[10px] font-extrabold shrink-0">
+                  Hapus Info
+                </button>
               </div>
-              <span class="text-[10px] font-bold ${it.qty > 0 ? 'text-[#0095f6]' : 'text-slate-400'} shrink-0">
-                ${it.qty > 0 ? `${it.qty.toLocaleString("id-ID")} pcs` : "Pilih"}
-              </span>
+            ` : ""}
+
+            <button type="button" onclick="copyPreviousColumnCell()"
+              class="w-full py-2 px-3 rounded-xl bg-sky-50 border border-sky-200 text-[#0095f6] text-xs font-extrabold hover:bg-sky-100/70 transition">
+              = Salin Kolom Sebelumnya (${esc(prevSrc.label)})
             </button>
-          `;
-        }).join("");
-      } else if (!qUp) {
-        html += `<div class="p-2.5 text-center text-[10.5px] text-slate-400">Pilih divisi atau ketik nama item di atas.</div>`;
-      }
 
-      if (qUp && !exactMatch) {
-        const targetDivLabel = ent.assemblyDiv || (aFilter !== "ALL" ? aFilter : "ALI");
-        html += `
-          <div class="p-1.5 bg-sky-50/80 border-t border-sky-100">
-            <button type="button" onclick="registerAndSelectOutputItem(${idx})"
-              class="w-full py-1.5 px-2 rounded-lg bg-[#0095f6] text-white text-[10px] font-extrabold">
-              + Gunakan & Simpan "${esc(qUp)}" [${esc(targetDivLabel)}]
-            </button>
-          </div>
-        `;
-      }
-
-      return html;
-    }
-
-    // --- MODALS APLIKASI ---
-    function renderModals() {
-      let html = renderCalendarModal();
-
-      // 1. Modal Edit Sel Jadwal Mesin
-      if (state.cellModal) {
-        const m = state.cellModal;
-        const availableOps = getEligibleOperatorsForShift(m.date, m.shift, false, m.operatorId);
-        const allGroupOps = getEligibleOperatorsForShift(m.date, m.shift, true);
-        const prevSrc = getPreviousShiftSource(m.date, m.division, m.shift, m.unitId);
-        const prevSc = state.schedules[prevSrc.docId];
-        const hasPrevData = Boolean(prevSc && (prevSc.item || prevSc.instruction || prevSc.note || prevSc.status === "Setup" || prevSc.status === "OFF"));
-        const allInDiv = getMasterItemsForDivision(m.division, "ALL", "");
-
-        const quickTags = ["SETUP", "TIDAK ADA STOK", "2 TAHAP BEDA MESIN", "WARNA 2X"];
-        const activeFilter = m.assemblyDivFilter || "ALL";
-
-        html += `
-          <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-            <form onsubmit="saveCellSchedule(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3 max-h-[92vh] overflow-y-auto shadow-2xl">
-              <div class="flex items-start justify-between border-b border-slate-100 pb-2.5">
-                <div>
-                  <div class="text-[11px] font-bold text-[#0095f6]">${esc(m.division)} • ${esc(m.shift)} (${esc(m.group)})</div>
-                  <h3 class="font-black text-base text-slate-900">${esc(m.unitName)}</h3>
-                </div>
-                <button type="button" onclick="closeCellModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
+            <div class="space-y-2 p-3 rounded-2xl bg-[#fafafa] border border-slate-200/80">
+              <div class="flex items-center justify-between">
+                <label class="text-xs font-extrabold text-slate-700">Divisi Perakitan & Nama Item</label>
+                ${m.assemblyDiv ? getAssemblyDivBadge(m.assemblyDiv, "sm") : ""}
               </div>
 
-              <!-- Salin dari shift sebelumnya -->
-              <div class="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-sky-50 border border-sky-200/80">
-                <div class="min-w-0">
-                  <div class="text-[10px] font-bold text-slate-500">Item pada ${esc(prevSrc.label)}:</div>
-                  <div class="text-xs font-extrabold text-slate-900 truncate flex items-center gap-1">
-                    ${hasPrevData ? `
-                      ${prevSc.assemblyDiv ? getAssemblyDivBadge(prevSc.assemblyDiv, "xs") : ""}
-                      <span class="truncate">${esc(prevSc.item || prevSc.status || "-")}</span>
-                    ` : `<span class="text-slate-400 font-normal">Kosong</span>`}
-                  </div>
-                </div>
-                <button type="button" onclick="copyPreviousColumnCell()" ${hasPrevData ? "" : "disabled"}
-                  class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold shrink-0 transition ${hasPrevData ? 'ig-btn-primary' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}">
-                  Salin Item
-                </button>
+              <div class="grid grid-cols-6 gap-1">
+                ${["ALL", ...ASSEMBLY_DIVISIONS].map(code => `
+                  <button type="button" onclick="setCellAssemblyFilter('${code}')"
+                    class="py-1 rounded-lg text-[10.5px] font-extrabold transition ${activeDivCode === code ? 'bg-[#0095f6] text-white' : 'bg-white border border-slate-200 text-slate-600'}">
+                    ${code === "ALL" ? "Semua" : code}
+                  </button>
+                `).join("")}
               </div>
 
-              <!-- Info Perpindahan Mesin dari Operator (jika ada) -->
-              ${(m.movedInInfo || m.movedOutInfo) ? `
-                <div class="p-2.5 rounded-2xl bg-amber-50 border border-amber-200/90 space-y-1.5 text-xs">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-[10.5px] font-black uppercase text-amber-800">⇄ Riwayat Perpindahan Operator</span>
-                    <button type="button" onclick="clearCellMoveInfo()"
-                      class="px-2 py-0.5 rounded bg-white border border-amber-200 text-[10px] font-extrabold text-amber-700">
-                      Hapus Tanda Pindah
-                    </button>
-                  </div>
-                  ${m.movedInInfo ? `
-                    <div class="text-[11px] font-bold text-slate-800">
-                      • <b>${esc(m.movedInInfo.operatorName || "Operator")}</b> pindah dari mesin <b>${esc(m.movedInInfo.fromUnitShort)}</b>
-                      ${m.movedInInfo.reason ? `<span class="text-amber-700">(${esc(m.movedInInfo.reason)})</span>` : ""}
-                    </div>
-                  ` : ""}
-                  ${m.movedOutInfo ? `
-                    <div class="text-[11px] font-bold text-slate-800">
-                      • <b>${esc(m.movedOutInfo.operatorName || "Operator")}</b> lanjut pindah ke mesin <b>${esc(m.movedOutInfo.toUnitShort)}</b>
-                      ${m.movedOutInfo.reason ? `<span class="text-amber-700">(${esc(m.movedOutInfo.reason)})</span>` : ""}
-                    </div>
-                  ` : ""}
-                </div>
-              ` : ""}
-
-              <!-- Status Mesin -->
-              <div>
-                <label class="block text-[11px] font-bold text-slate-600 mb-1">Status Mesin</label>
-                <div class="grid grid-cols-3 gap-1.5">
-                  ${[
-                    { id: "Running", label: "Jalan (Normal)" },
-                    { id: "Setup", label: "Setup" },
-                    { id: "OFF", label: "OFF / Libur" }
-                  ].map(st => `
-                    <button type="button" onclick="setCellStatusSwitch('${st.id}')"
-                      class="py-1.5 rounded-xl text-xs font-extrabold border transition ${m.status === st.id ? 'bg-[#0095f6] text-white border-[#0095f6]' : 'bg-[#fafafa] text-slate-700 border-slate-200'}">
-                      ${st.label}
-                    </button>
-                  `).join("")}
-                </div>
-              </div>
-
-              <!-- Pencarian & Pilihan Item Terpadu + Filter Divisi (ALI, KK, ST, OK, CL) -->
-              <div class="space-y-1.5">
-                <div class="flex items-center justify-between">
-                  <label class="text-[11px] font-bold text-slate-600">Pilih Item / Barang</label>
-                  ${m.assemblyDiv ? `
-                    <span class="text-[10px] font-extrabold text-[#0095f6] flex items-center gap-1">
-                      Divisi: ${getAssemblyDivBadge(m.assemblyDiv, "xs")}
-                    </span>
-                  ` : ""}
-                </div>
-
-                <!-- Tab Filter Divisi Perakitan -->
-                <div class="grid grid-cols-6 gap-1">
-                  ${["ALL", ...ASSEMBLY_DIVISIONS].map(code => {
-                    const cnt = code === "ALL"
-                      ? allInDiv.length
-                      : allInDiv.filter(x => x.assemblyDiv === code).length;
-                    const active = activeFilter === code;
-                    return `
-                      <button type="button" onclick="setCellAssemblyFilter('${code}')"
-                        class="py-1.5 rounded-xl text-center transition ${active ? 'bg-slate-900 text-white' : 'bg-[#fafafa] border border-slate-200 text-slate-700'}">
-                        <div class="text-[10.5px] font-black leading-tight">${code === "ALL" ? "Semua" : code}</div>
-                        <div class="text-[8.5px] font-bold ${active ? 'text-slate-300' : 'text-slate-400'}">${cnt}</div>
-                      </button>
-                    `;
-                  }).join("")}
-                </div>
-
-                <!-- Kotak Ketik / Cari Item -->
-                <div class="relative">
-                  <input type="text" value="${esc(m.item)}"
-                    oninput="handleCellUnifiedItemInput(this.value)"
-                    autocomplete="off"
-                    placeholder="Ketik untuk mencari atau pilih dari daftar di bawah..."
-                    class="w-full px-3.5 py-2.5 pr-9 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-extrabold uppercase focus:outline-none focus:border-[#0095f6]" />
-                  ${m.item ? `
-                    <button type="button" onclick="handleCellUnifiedItemInput(''); render();"
-                      class="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-black flex items-center justify-center">
-                      ✕
-                    </button>
-                  ` : ""}
-                </div>
-
-                <!-- Daftar Pilihan Langsung (Master Item + Sering Dipakai) -->
-                <div id="cellUnifiedSuggestions"
-                  class="max-h-40 overflow-y-auto rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
-                  ${renderCellUnifiedItemSuggestionsHtml()}
-                </div>
-              </div>
-
-              <!-- Operator -->
-              <div>
-                <label class="block text-[11px] font-bold text-slate-600 mb-1">Operator (${esc(m.group)})</label>
-                <select onchange="state.cellModal.operatorId = this.value"
-                  class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
-                  <option value="">-- Kosong / Belum Diisi --</option>
-                  ${m.operatorId === "__RAW__" && m.operatorNameRaw ? `
-                    <option value="__RAW__" selected>${esc(m.operatorNameRaw)} (Belum terdaftar di Master)</option>
-                  ` : ""}
-                  ${availableOps.map(op => `
-                    <option value="${esc(op.id)}" ${sameId(m.operatorId, op.id) ? "selected" : ""}>${esc(op.name)} (${esc(op.id)})</option>
-                  `).join("")}
-                </select>
-                <div class="text-[10px] text-slate-400 mt-0.5">
-                  Tersedia ${availableOps.length} dari ${allGroupOps.length} operator ${esc(m.group)} yang belum ditempatkan.
-                </div>
-              </div>
-
-              <!-- Tag Instruksi & Keterangan -->
-              <div>
-                <label class="block text-[11px] font-bold text-slate-600 mb-1">Tag Instruksi Cepat</label>
-                <div class="flex flex-wrap gap-1.5 mb-2">
-                  ${quickTags.map(tag => `
-                    <button type="button" onclick="applyQuickTag('${tag}')"
-                      class="px-2.5 py-1 rounded-full text-[10.5px] font-extrabold border transition ${m.instruction === tag ? 'bg-[#0095f6] text-white border-[#0095f6]' : 'bg-[#fafafa] text-slate-700 border-slate-200'}">
-                      ${tag}
-                    </button>
-                  `).join("")}
-                </div>
-                <input type="text" value="${esc(m.note)}" oninput="state.cellModal.note = this.value"
-                  placeholder="Catatan tambahan (opsional)..."
-                  class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-semibold" />
-              </div>
-
-              <div class="grid grid-cols-3 gap-2 pt-2">
-                <button type="button" onclick="clearCellSchedule()"
-                  class="py-2.5 rounded-xl bg-rose-50 text-rose-600 text-xs font-extrabold">
-                  Kosongkan
-                </button>
-                <button type="submit"
-                  class="col-span-2 py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold">
-                  Simpan Jadwal
-                </button>
-              </div>
-            </form>
-          </div>
-        `;
-      }
-
-      // 2. Modal Keterangan Mesin & Daftar Casing Semprot
-      if (state.setupModal) {
-        const m = state.setupModal;
-        const isSemprot = m.division === "Cat Semprot";
-
-        if (isSemprot) {
-          const casings = Array.isArray(m.casings) && m.casings.length > 0 ? m.casings : [""];
-          const masterCasingItems = getMasterItemsForDivision("Cat Semprot", "ALL", "").slice(0, 24);
-          const hasAnyCasing = casings.some(x => String(x || "").trim() !== "");
-
-          html += `
-            <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-              <form onsubmit="saveMachineSetup(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3 shadow-2xl">
-                <div class="flex items-start justify-between border-b border-slate-100 pb-2.5">
-                  <div>
-                    <div class="text-[11px] font-bold text-[#0095f6]">${esc(m.division)}</div>
-                    <h3 class="font-black text-base text-slate-900">Daftar Casing — ${esc(m.unitName)}</h3>
-                  </div>
-                  <button type="button" onclick="closeSetupModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
-                </div>
-
-                <div class="space-y-2">
-                  <div class="flex items-center justify-between">
-                    <label class="text-xs font-bold text-slate-600">Daftar Nama Casing (${casings.length} baris)</label>
-                    <button type="button" onclick="addCasingModalRow()"
-                      class="px-2.5 py-1 rounded-lg bg-sky-50 text-[#0095f6] text-[11px] font-extrabold">
-                      + Tambah Baris ke Bawah
-                    </button>
-                  </div>
-
-                  <div class="space-y-2 max-h-56 overflow-y-auto pr-0.5">
-                    ${casings.map((val, idx) => `
-                      <div class="flex items-center gap-1.5">
-                        <span class="w-6 text-center text-[11px] font-black text-slate-400 shrink-0">${idx + 1}.</span>
-                        <input id="casingInput_${idx}" type="text" value="${esc(val)}"
-                          onfocus="state.setupModal.activeCasingIdx = ${idx}"
-                          oninput="updateCasingModalRow(${idx}, this.value)"
-                          placeholder="Ketik nama casing ke-${idx + 1}..."
-                          class="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-extrabold uppercase focus:outline-none focus:border-[#0095f6]" />
-                        <button type="button" onclick="removeCasingModalRow(${idx})"
-                          title="Hapus baris"
-                          class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 text-xs font-black flex items-center justify-center shrink-0">
-                          ✕
-                        </button>
-                      </div>
-                    `).join("")}
-                  </div>
-                </div>
-
-                ${masterCasingItems.length > 0 ? `
-                  <div class="space-y-1 pt-1 border-t border-slate-100">
-                    <div class="text-[10px] font-extrabold uppercase text-slate-400">Ketuk untuk mengisi dari Master Semprot:</div>
-                    <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
-                      ${masterCasingItems.map(it => `
-                        <button type="button" onclick="selectCasingSuggestion('${escJsAttr(it.item)}')"
-                          class="px-2 py-1 rounded-lg bg-[#fafafa] hover:bg-sky-50 border border-slate-200 text-[10px] font-extrabold text-slate-800 uppercase flex items-center gap-1">
-                          ${it.assemblyDiv ? getAssemblyDivBadge(it.assemblyDiv, "xs") : ""}
-                          <span>${esc(it.item)}</span>
-                        </button>
-                      `).join("")}
-                    </div>
-                  </div>
+              <div class="relative flex items-center">
+                <input type="text" value="${esc(m.item)}"
+                  oninput="handleCellUnifiedItemInput(this.value)"
+                  autocomplete="off"
+                  placeholder="Ketik / pilih nama item..."
+                  class="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-200 bg-white text-xs font-black uppercase focus:outline-none focus:border-[#0095f6]" />
+                ${m.item ? `
+                  <button type="button" onclick="state.cellModal.item = ''; state.cellModal.assemblyDiv = ''; render();"
+                    class="absolute right-2 w-6 h-6 rounded-full bg-slate-100 text-slate-500 text-xs font-black flex items-center justify-center">✕</button>
                 ` : ""}
-
-                <div class="grid ${hasAnyCasing ? 'grid-cols-3' : 'grid-cols-2'} gap-2 pt-2">
-                  ${hasAnyCasing ? `
-                    <button type="button" onclick="clearMachineSetup()" class="py-2.5 rounded-xl bg-rose-50 text-rose-600 text-xs font-extrabold">Hapus</button>
-                  ` : ""}
-                  <button type="button" onclick="closeSetupModal()" class="py-2.5 rounded-xl ig-btn-secondary text-xs font-extrabold">Batal</button>
-                  <button type="submit" class="py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold">Simpan Daftar</button>
-                </div>
-              </form>
-            </div>
-          `;
-        } else {
-          html += `
-            <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-              <form onsubmit="saveMachineSetup(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3 shadow-2xl">
-                <div class="flex items-start justify-between border-b border-slate-100 pb-2.5">
-                  <div>
-                    <div class="text-[11px] font-bold text-[#0095f6]">${esc(m.division)}</div>
-                    <h3 class="font-black text-base text-slate-900">Keterangan ${esc(m.unitName)}</h3>
-                  </div>
-                  <button type="button" onclick="closeSetupModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
-                </div>
-                <div>
-                  <label class="block text-xs font-bold text-slate-600 mb-1">Keterangan Mesin / Persiapan</label>
-                  <input type="text" value="${esc(m.setupItem)}" oninput="state.setupModal.setupItem = this.value"
-                    placeholder="Kosongkan untuk menghapus keterangan..."
-                    class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-extrabold uppercase" />
-                </div>
-                <div class="grid grid-cols-2 gap-2 pt-1">
-                  <button type="button" onclick="closeSetupModal()" class="py-2.5 rounded-xl ig-btn-secondary text-xs font-extrabold">Batal</button>
-                  <button type="submit" class="py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold">Simpan</button>
-                </div>
-              </form>
-            </div>
-          `;
-        }
-      }
-
-      // 3. Modal Input & Koreksi Hasil Produksi (Mendukung Multi-Item Sekaligus)
-      if (state.inputModal) {
-        const m = state.inputModal;
-        const isEdit = Boolean(m.editId);
-        const isOperator = state.user && state.user.role === "Operator";
-        const activeModalDate = m.logDate || state.date;
-        const rot = getRotationInfo(activeModalDate);
-        const activeGroup = m.shift ? (rot.shiftToGroup[m.shift] || "GRUP A") : "";
-        const eligibleOps = m.shift ? getEligibleOperatorsForShift(activeModalDate, m.shift, true) : [];
-
-        const sumOk = m.entries.reduce((acc, ent) => acc + (Math.max(0, Math.floor(Number(ent.ok || 0)) || 0)), 0);
-        const sumNg = m.entries.reduce((acc, ent) => acc + (Math.max(0, Math.floor(Number(ent.ng || 0)) || 0)), 0);
-
-        html += `
-          <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-            <form onsubmit="saveOutputLog(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3 max-h-[92vh] overflow-y-auto shadow-2xl">
-              <div class="flex items-start justify-between border-b border-slate-100 pb-2.5">
-                <div>
-                  <div class="text-[11px] font-bold text-[#0095f6]">
-                    ${isEdit ? "Koreksi Laporan" : "Setor Hasil Produksi"} • ${formatShortIndoDate(activeModalDate)}
-                  </div>
-                  <h3 class="font-black text-base text-slate-900">
-                    ${isEdit ? "Edit Hasil OK & NG" : (isOperator ? esc(state.user.name) : "Input Hasil Produksi")}
-                  </h3>
-                </div>
-                <button type="button" onclick="closeOutputModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
               </div>
 
-              ${m.restoredDraft && !isEdit ? `
-                <div class="px-3 py-2 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-[11px]">
-                  <span class="font-bold text-amber-800">💾 Draf ketikan sebelumnya dipulihkan otomatis.</span>
-                  <button type="button" onclick="discardOutputDraft()" class="text-rose-600 font-extrabold shrink-0">Reset</button>
-                </div>
-              ` : ""}
+              <div id="cellUnifiedSuggestions">
+                ${renderCellUnifiedItemSuggestionsHtml()}
+              </div>
+            </div>
 
-              ${isOperator ? `
-                <!-- Tampilan Ringkas Shift Operator -->
-                <div class="px-3 py-2 rounded-2xl bg-[#fafafa] border border-slate-200/80 flex items-center justify-between text-xs">
-                  <span class="font-bold text-slate-500">Shift Bertugas:</span>
-                  <span class="font-black text-[#0095f6]">${esc(m.shift)} (${esc(state.user.group || activeGroup)})</span>
-                </div>
-              ` : `
-                <!-- Pilihan Shift & Operator untuk Admin / Koordinator / QC -->
-                <div class="grid grid-cols-2 gap-2">
-                  <div>
-                    <label class="block text-[11px] font-bold text-slate-600 mb-1">Shift</label>
-                    <select onchange="handleOutputModalShiftChange(this.value)"
-                      class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
-                      <option value="">-- Pilih Shift --</option>
-                      ${["PAGI", "SIANG", "MALAM"].map(sh => `
-                        <option value="${sh}" ${m.shift === sh ? "selected" : ""}>${sh} (${rot.shiftToGroup[sh]})</option>
-                      `).join("")}
-                    </select>
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-bold text-slate-600 mb-1">Operator ${activeGroup ? `(${esc(activeGroup)})` : ""}</label>
-                    <select onchange="state.inputModal.operatorId = this.value" ${!m.shift ? "disabled" : ""}
-                      class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold ${!m.shift ? 'opacity-50' : ''}">
-                      <option value="">${m.shift ? "-- Pilih Operator --" : "Pilih Shift dulu"}</option>
-                      ${eligibleOps.map(op => `
-                        <option value="${esc(op.id)}" ${sameId(m.operatorId, op.id) ? "selected" : ""}>${esc(op.name)} (${esc(op.id)})</option>
-                      `).join("")}
-                    </select>
-                  </div>
-                </div>
-              `}
-
-              <!-- Daftar Kartu Item / Mesin yang Disetor -->
-              <div class="space-y-3">
-                ${m.entries.map((ent, idx) => {
-                  const machines = ent.division ? getMachinesForDivision(ent.division) : [];
-                  const allInDiv = ent.division ? getMasterItemsForDivision(ent.division, "ALL", "") : [];
-                  const activeFilter = ent.assemblyDivFilter || "ALL";
-                  const showRemove = !isEdit && m.entries.length > 1;
-                  const showCardHeader = !isEdit && (m.entries.length > 1 || ent.lockedBySchedule);
-
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Tag / Instruksi</label>
+              <div class="flex flex-wrap gap-1.5">
+                ${["MAIN", "WAJIB MAIN", "MAIN habiskan sisa", "SETUP"].map(tag => {
+                  const active = m.instruction === tag;
                   return `
-                    <div class="p-3 rounded-2xl border ${ent.lockedBySchedule ? 'border-sky-200 bg-sky-50/30' : 'border-slate-200 bg-[#fafafa]/60'} space-y-2.5">
-                      ${showCardHeader ? `
-                        <div class="flex items-center justify-between gap-2 pb-1 border-b border-slate-200/70">
-                          <span class="text-[11px] font-black text-slate-800">
-                            ${ent.lockedBySchedule
-                              ? `📌 ${esc(ent.unitShort || ent.unitName)} (${esc(ent.division)})`
-                              : `Item / Mesin #${idx + 1}`}
-                          </span>
-                          ${showRemove ? `
-                            <button type="button" onclick="removeOutputEntryRow(${idx})"
-                              class="px-2 py-0.5 rounded-lg bg-rose-50 text-rose-600 text-[10px] font-extrabold">
-                              Hapus
-                            </button>
-                          ` : ""}
-                        </div>
-                      ` : ""}
-
-                      ${ent.lockedBySchedule ? `
-                        <!-- Item & Mesin Terkunci Sesuai Jadwal -->
-                        <div class="p-2.5 rounded-xl bg-white border border-sky-200/80 space-y-1">
-                          <div class="flex items-center justify-between gap-2">
-                            <span class="text-[10px] font-extrabold uppercase text-[#0095f6]">Tugas Terjadwal</span>
-                            <span class="text-[10.5px] font-extrabold text-slate-700">${esc(ent.division)} • ${esc(ent.unitShort || ent.unitName)}</span>
-                          </div>
-                          <div class="flex items-center gap-1.5 flex-wrap">
-                            ${ent.assemblyDiv ? getAssemblyDivBadge(ent.assemblyDiv, "sm") : ""}
-                            <span class="text-sm font-black text-slate-900 uppercase">${esc(ent.item)}</span>
-                          </div>
-                        </div>
-                      ` : `
-                        <!-- Pilihan Divisi & Mesin -->
-                        <div class="grid grid-cols-2 gap-2">
-                          <div>
-                            <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Divisi</label>
-                            <select onchange="handleOutputModalDivChange(${idx}, this.value)"
-                              class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold">
-                              <option value="">-- Pilih Divisi --</option>
-                              ${["Sablon", "Cat Semprot", "ROTARI"].map(d => `
-                                <option value="${d}" ${ent.division === d ? "selected" : ""}>${d}</option>
-                              `).join("")}
-                            </select>
-                          </div>
-                          <div>
-                            <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Mesin / Pos</label>
-                            <select onchange="handleOutputModalUnitChange(${idx}, this.value)" ${!ent.division ? "disabled" : ""}
-                              class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold ${!ent.division ? 'opacity-50' : ''}">
-                              <option value="">${ent.division ? "-- Pilih Mesin / Pos --" : "Pilih Divisi dulu"}</option>
-                              ${machines.map(u => `
-                                <option value="${u.id}" ${ent.unitId === u.id ? "selected" : ""}>${esc(u.shortCode)} - ${esc(u.name)}</option>
-                              `).join("")}
-                            </select>
-                          </div>
-                        </div>
-
-                        <!-- Pilih Item Terpadu + Filter Divisi Perakitan -->
-                        ${ent.division ? `
-                        <div class="space-y-1.5">
-                          <div class="flex items-center justify-between">
-                            <label class="text-[10.5px] font-bold text-slate-600">Pilih Item / Barang</label>
-                            ${ent.assemblyDiv ? `
-                              <span class="text-[10px] font-extrabold text-[#0095f6] flex items-center gap-1">
-                                Brand: ${getAssemblyDivBadge(ent.assemblyDiv, "xs")}
-                              </span>
-                            ` : ""}
-                          </div>
-
-                          <div class="grid grid-cols-6 gap-1">
-                            ${["ALL", ...ASSEMBLY_DIVISIONS].map(code => {
-                              const cnt = code === "ALL"
-                                ? allInDiv.length
-                                : allInDiv.filter(x => x.assemblyDiv === code).length;
-                              const active = activeFilter === code;
-                              return `
-                                <button type="button" onclick="setOutputAssemblyFilter(${idx}, '${code}')"
-                                  class="py-1 rounded-lg text-center transition ${active ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-700'}">
-                                  <div class="text-[10px] font-black leading-tight">${code === "ALL" ? "Semua" : code}</div>
-                                  <div class="text-[8px] font-bold ${active ? 'text-slate-300' : 'text-slate-400'}">${cnt}</div>
-                                </button>
-                              `;
-                            }).join("")}
-                          </div>
-
-                          <div class="relative">
-                            <input type="text" value="${esc(ent.item)}"
-                              oninput="handleOutputUnifiedItemInput(${idx}, this.value)"
-                              autocomplete="off"
-                              placeholder="Cari atau ketik nama item..."
-                              class="w-full px-3 py-2 pr-8 rounded-xl border border-slate-200 bg-white text-xs font-extrabold uppercase focus:outline-none focus:border-[#0095f6]" />
-                            ${ent.item ? `
-                              <button type="button" onclick="handleOutputUnifiedItemInput(${idx}, ''); render();"
-                                class="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-black flex items-center justify-center">
-                                ✕
-                              </button>
-                            ` : ""}
-                          </div>
-
-                          <div id="outputUnifiedSuggestions_${idx}"
-                            class="max-h-28 overflow-y-auto rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
-                            ${renderOutputUnifiedItemSuggestionsHtml(idx)}
-                          </div>
-                        </div>
-                        ` : `
-                        <div>
-                          <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Nama Item / Barang</label>
-                          <input type="text" value="${esc(ent.item)}"
-                            oninput="state.inputModal.entries[${idx}].item = this.value"
-                            placeholder="Pilih Divisi dulu atau ketik item..."
-                            class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-extrabold uppercase" />
-                        </div>
-                        `}
-                      `}
-
-                      <!-- Angka Hasil OK & NG -->
-                      <div class="grid grid-cols-2 gap-2">
-                        <div class="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80">
-                          <label class="block text-[10px] font-extrabold uppercase text-emerald-700 mb-0.5">Hasil OK (pcs)</label>
-                          <input type="number" min="0" inputmode="numeric" value="${esc(ent.ok)}"
-                            oninput="state.inputModal.entries[${idx}].ok = this.value; saveOutputDraft();"
-                            placeholder="0"
-                            class="w-full bg-transparent text-lg font-black text-emerald-800 focus:outline-none" />
-                        </div>
-                        <div class="p-2.5 rounded-xl bg-rose-50/70 border border-rose-200/80">
-                          <label class="block text-[10px] font-extrabold uppercase text-rose-700 mb-0.5">Reject / NG (pcs)</label>
-                          <input type="number" min="0" inputmode="numeric" value="${esc(ent.ng)}"
-                            oninput="state.inputModal.entries[${idx}].ng = this.value; saveOutputDraft();"
-                            placeholder="0"
-                            class="w-full bg-transparent text-lg font-black text-rose-800 focus:outline-none" />
-                        </div>
-                      </div>
-
-                      <!-- Jenis Reject & Keterangan -->
-                      <div>
-                        <div class="flex flex-wrap gap-1 mb-1.5">
-                          ${REJECT_TYPE_TAGS.map(tag => `
-                            <button type="button" onclick="toggleOutputRejectTag(${idx}, '${escJsAttr(tag)}')"
-                              class="px-2 py-0.5 rounded-full text-[9.5px] font-extrabold border transition ${ent.rejectType === tag ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-slate-600 border-slate-200'}">
-                              ${esc(tag)}
-                            </button>
-                          `).join("")}
-                        </div>
-                        <input type="text" value="${esc(ent.note)}"
-                          oninput="state.inputModal.entries[${idx}].note = this.value; saveOutputDraft();"
-                          placeholder="Catatan singkat (opsional)..."
-                          class="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold" />
-                      </div>
-                    </div>
+                    <button type="button" onclick="applyQuickTag('${escJsAttr(tag)}')"
+                      class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold transition ${active ? (tag === 'SETUP' ? 'bg-purple-600 text-white' : 'bg-rose-600 text-white') : 'ig-btn-secondary'}">
+                      ${esc(tag)}
+                    </button>
                   `;
                 }).join("")}
               </div>
+              <input type="text" value="${esc(m.instruction)}"
+                oninput="state.cellModal.instruction = this.value"
+                placeholder="Atau ketik instruksi warna merah / khusus..."
+                class="mt-1.5 w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold text-rose-600" />
+            </div>
 
-              <!-- Tombol Tambah Item / Mesin Lainnya dalam 1 Kali Setor -->
-              ${!isEdit ? `
-                <button type="button" onclick="addOutputEntryRow()"
-                  class="w-full py-2.5 rounded-2xl border border-dashed border-[#0095f6] bg-sky-50/60 text-[#0095f6] text-xs font-extrabold hover:bg-sky-100/70 transition">
-                  + Tambah Item / Mesin Lainnya (${m.entries.length} baris)
-                </button>
-              ` : ""}
-
-              ${!isEdit && isOperator && m.entries.length === 1 ? `
-                <button type="button" onclick="switchFromOutputToMoveMachine()"
-                  class="w-full py-2 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-extrabold">
-                  ⇄ Pindah Mesin di Shift Ini (Catat di Jadwal)
-                </button>
-              ` : ""}
-
-              <div class="grid grid-cols-2 gap-2 pt-1">
-                <button type="button" onclick="closeOutputModal()"
-                  class="py-3 rounded-2xl ig-btn-secondary text-xs font-extrabold">
-                  Batal
-                </button>
-                <button type="submit"
-                  class="py-3 rounded-2xl ig-btn-primary text-xs font-extrabold">
-                  ${isEdit
-                    ? "Simpan Perubahan"
-                    : (m.entries.length > 1
-                        ? `Simpan ${m.entries.length} Item${sumOk + sumNg > 0 ? ` (${sumOk} OK)` : ""}`
-                        : "Simpan Hasil")}
-                </button>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Status Mesin</label>
+              <div class="grid grid-cols-3 gap-1.5">
+                ${[
+                  { id: "Running", label: "Running" },
+                  { id: "Setup", label: "Setup" },
+                  { id: "OFF", label: "OFF / Libur" }
+                ].map(st => `
+                  <button type="button" onclick="setCellStatusSwitch('${st.id}')"
+                    class="py-2 rounded-xl text-xs font-extrabold transition ${m.status === st.id ? (st.id === 'Setup' ? 'bg-purple-600 text-white' : st.id === 'OFF' ? 'bg-slate-700 text-white' : 'bg-[#0095f6] text-white') : 'ig-btn-secondary'}">
+                    ${st.label}
+                  </button>
+                `).join("")}
               </div>
-            </form>
-          </div>
-        `;
-      }
+            </div>
 
-      // 4. Modal Pindah Mesin Operator (Tercatat Otomatis ke Jadwal)
-      if (state.moveMachineModal) {
-        const m = state.moveMachineModal;
-        const toMachines = getMachinesForDivision(m.toDivision);
-        const allInDiv = getMasterItemsForDivision(m.toDivision, "ALL", "");
-        const activeFilter = m.toAssemblyDivFilter || "ALL";
-        const filteredItems = getMasterItemsForDivision(m.toDivision, activeFilter, m.toItem);
-
-        html += `
-          <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-            <form onsubmit="saveMoveMachine(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3 max-h-[92vh] overflow-y-auto shadow-2xl">
-              <div class="flex items-start justify-between border-b border-slate-100 pb-2.5">
-                <div>
-                  <div class="text-[11px] font-bold text-amber-700">Perpindahan Mesin • Shift ${esc(m.shift)}</div>
-                  <h3 class="font-black text-base text-slate-900">Dari ${esc(m.fromUnitShort)} (${esc(m.fromDivision)})</h3>
-                </div>
-                <button type="button" onclick="closeMoveMachineModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="text-xs font-bold text-slate-600">Operator (${esc(m.group)})</label>
+                <span class="text-[10px] font-bold text-slate-400">${availableOps.length}/${totalGroupOps} tersedia</span>
               </div>
-
-              <!-- Tujuan Divisi & Mesin Baru -->
-              <div class="grid grid-cols-2 gap-2">
-                <div>
-                  <label class="block text-[11px] font-bold text-slate-600 mb-1">Divisi Tujuan</label>
-                  <select onchange="handleMoveTargetDivChange(this.value)"
-                    class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
-                    <option value="Sablon" ${m.toDivision === "Sablon" ? "selected" : ""}>Sablon</option>
-                    <option value="Cat Semprot" ${m.toDivision === "Cat Semprot" ? "selected" : ""}>Cat Semprot</option>
-                    <option value="ROTARI" ${m.toDivision === "ROTARI" ? "selected" : ""}>ROTARI</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="block text-[11px] font-bold text-slate-600 mb-1">Mesin / Pos Tujuan</label>
-                  <select onchange="handleMoveTargetUnitChange(this.value)"
-                    class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
-                    ${toMachines.map(u => `
-                      <option value="${u.id}" ${m.toUnitId === u.id ? "selected" : ""}>${esc(u.shortCode)} - ${esc(u.name)}</option>
+              <select onchange="state.cellModal.operatorId = this.value"
+                class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                <option value="">-- Belum Ada Operator --</option>
+                ${(m.operatorNameRaw && (!m.operatorId || m.operatorId === "__RAW__")) ? `
+                  <option value="__RAW__" selected>${esc(m.operatorNameRaw)} (Teks Jadwal)</option>
+                ` : ""}
+                ${availableOps.length > 0 ? `
+                  <optgroup label="Anggota ${esc(m.group)}">
+                    ${availableOps.map(op => `
+                      <option value="${esc(op.id)}" ${sameId(m.operatorId, op.id) ? "selected" : ""}>
+                        ${esc(op.name)} (${esc(op.id)})
+                      </option>
                     `).join("")}
-                  </select>
+                  </optgroup>
+                ` : ""}
+                ${(() => {
+                  const assignedIds = new Set();
+                  Object.values(state.schedules).forEach(sc => {
+                    if (sc && sc.date === m.date && sc.shift === m.shift && sc.operatorId && !sameId(sc.operatorId, m.operatorId)) {
+                      assignedIds.add(String(sc.operatorId).trim());
+                    }
+                  });
+                  const otherOps = state.operators
+                    .filter(o => o.role === "Operator" && o.group !== m.group && !assignedIds.has(String(o.id).trim()))
+                    .sort((a, b) => (a.group || "").localeCompare(b.group || "") || (a.name || "").localeCompare(b.name || ""));
+                  if (otherOps.length === 0) return "";
+                  return `
+                    <optgroup label="Grup Lain / Bantuan">
+                      ${otherOps.map(op => `
+                        <option value="${esc(op.id)}" ${sameId(m.operatorId, op.id) ? "selected" : ""}>
+                          ${esc(op.name)} (${esc(op.group || "-")} • ${esc(op.id)})
+                        </option>
+                      `).join("")}
+                    </optgroup>
+                  `;
+                })()}
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Catatan Tambahan</label>
+              <input type="text" value="${esc(m.note)}"
+                oninput="state.cellModal.note = this.value"
+                placeholder="Catatan singkat (opsional)..."
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-medium" />
+            </div>
+
+            <div class="flex gap-2 pt-1">
+              <button type="button" onclick="clearCellSchedule()"
+                class="px-3.5 py-2.5 rounded-xl bg-rose-50 text-rose-600 text-xs font-extrabold">
+                Kosongkan
+              </button>
+              <button type="submit"
+                class="flex-1 py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold">
+                Simpan Jadwal
+              </button>
+            </div>
+          </form>
+        </div>
+      `;
+    }
+
+    // --- MODAL KETERANGAN MESIN & DAFTAR CASING ---
+    function renderSetupModal() {
+      if (!state.setupModal) return "";
+      const m = state.setupModal;
+      const isSemprot = m.division === "Cat Semprot";
+
+      if (isSemprot) {
+        const casings = Array.isArray(m.casings) && m.casings.length > 0 ? m.casings : [""];
+        const semprotMasterItems = getMasterItemsForDivision("Cat Semprot", "ALL", "");
+
+        return `
+          <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+            <form onsubmit="saveMachineSetup(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl">
+              <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                <div>
+                  <div class="text-xs font-bold text-[#0095f6]">Cat Semprot • ${esc(m.unitName)}</div>
+                  <h3 class="font-extrabold text-base text-slate-900">Daftar Casing</h3>
                 </div>
+                <button type="button" onclick="closeSetupModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
               </div>
 
-              <!-- Item di Mesin Tujuan -->
-              <div class="space-y-1.5">
-                <div class="flex items-center justify-between">
-                  <label class="text-[11px] font-bold text-slate-600">Item di Mesin Tujuan</label>
-                  ${m.toAssemblyDiv ? `
-                    <span class="text-[10px] font-extrabold text-[#0095f6] flex items-center gap-1">
-                      Divisi: ${getAssemblyDivBadge(m.toAssemblyDiv, "xs")}
-                    </span>
-                  ` : ""}
-                </div>
+              <div class="space-y-2 max-h-[46vh] overflow-y-auto pr-0.5">
+                ${casings.map((val, idx) => `
+                  <div class="flex items-center gap-1.5">
+                    <span class="w-6 h-8 rounded-lg bg-sky-50 text-[#0095f6] text-xs font-black flex items-center justify-center shrink-0">${idx + 1}</span>
+                    <input id="casingInput_${idx}" type="text" value="${esc(val)}"
+                      onfocus="state.setupModal.activeCasingIdx = ${idx}"
+                      oninput="updateCasingModalRow(${idx}, this.value)"
+                      autocomplete="off"
+                      placeholder="Nama casing ke-${idx + 1} (mis. CASING BODY)"
+                      class="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-black uppercase focus:outline-none focus:border-[#0095f6]" />
+                    <button type="button" onclick="removeCasingModalRow(${idx})" title="Hapus baris"
+                      class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 text-xs font-extrabold flex items-center justify-center shrink-0">✕</button>
+                  </div>
+                `).join("")}
+              </div>
 
-                <div class="grid grid-cols-6 gap-1">
-                  ${["ALL", ...ASSEMBLY_DIVISIONS].map(code => {
-                    const cnt = code === "ALL" ? allInDiv.length : allInDiv.filter(x => x.assemblyDiv === code).length;
-                    const active = activeFilter === code;
-                    return `
-                      <button type="button" onclick="setMoveAssemblyFilter('${code}')"
-                        class="py-1 rounded-lg text-center transition ${active ? 'bg-slate-900 text-white' : 'bg-[#fafafa] border border-slate-200 text-slate-700'}">
-                        <div class="text-[10px] font-black leading-tight">${code === "ALL" ? "Semua" : code}</div>
-                        <div class="text-[8px] font-bold ${active ? 'text-slate-300' : 'text-slate-400'}">${cnt}</div>
-                      </button>
-                    `;
-                  }).join("")}
-                </div>
+              <button type="button" onclick="addCasingModalRow()"
+                class="w-full py-2 px-3 rounded-xl bg-sky-50 border border-sky-200 text-[#0095f6] text-xs font-extrabold hover:bg-sky-100/70 transition">
+                + Tambah Daftar ke Bawah
+              </button>
 
-                <input type="text" value="${esc(m.toItem)}"
-                  oninput="handleMoveUnifiedItemInput(this.value)"
-                  autocomplete="off"
-                  placeholder="Ketik atau pilih item yang dikerjakan..."
-                  class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-extrabold uppercase" />
-
-                ${filteredItems.length > 0 ? `
-                  <div id="moveUnifiedSuggestions" class="max-h-28 overflow-y-auto rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
-                    ${filteredItems.slice(0, 16).map(it => `
-                      <button type="button" onclick="selectMoveMasterItem('${escJsAttr(it.assemblyDiv)}','${escJsAttr(it.item)}')"
-                        class="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-slate-50">
-                        <div class="flex items-center gap-1.5 min-w-0">
-                          ${it.assemblyDiv ? getAssemblyDivBadge(it.assemblyDiv, "sm") : ""}
-                          <span class="text-xs font-extrabold text-slate-900 uppercase truncate">${esc(it.item)}</span>
-                        </div>
-                        <span class="text-[10px] font-bold text-[#0095f6] shrink-0">Pilih</span>
+              ${semprotMasterItems.length > 0 ? `
+                <div class="space-y-1 pt-1 border-t border-slate-100">
+                  <div class="text-[10.5px] font-bold text-slate-500">Pilih cepat dari Master Item Semprot:</div>
+                  <div class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                    ${semprotMasterItems.slice(0, 14).map(it => `
+                      <button type="button" onclick="selectCasingSuggestion('${escJsAttr(it.item)}')"
+                        class="px-2 py-1 rounded-lg bg-[#fafafa] border border-slate-200 hover:border-[#0095f6] hover:bg-sky-50 text-[10.5px] font-extrabold text-slate-800 uppercase transition">
+                        ${it.assemblyDiv ? `<span class="text-[#0095f6] mr-0.5">[${esc(it.assemblyDiv)}]</span>` : ""}${esc(it.item)}
                       </button>
                     `).join("")}
                   </div>
-                ` : `<div id="moveUnifiedSuggestions"></div>`}
-              </div>
-
-              <!-- Alasan Perpindahan -->
-              <div>
-                <label class="block text-[11px] font-bold text-slate-600 mb-1">Alasan Pindah Mesin</label>
-                <div class="flex flex-wrap gap-1.5 mb-2">
-                  ${MOVE_MACHINE_REASONS.map(tag => `
-                    <button type="button" onclick="selectMoveReasonTag('${escJsAttr(tag)}')"
-                      class="px-2.5 py-1 rounded-full text-[10px] font-extrabold border transition ${m.reasonTag === tag ? 'bg-amber-600 text-white border-amber-600' : 'bg-[#fafafa] text-slate-700 border-slate-200'}">
-                      ${esc(tag)}
-                    </button>
-                  `).join("")}
-                </div>
-                <input type="text" value="${esc(m.note)}" oninput="state.moveMachineModal.note = this.value"
-                  placeholder="Catatan tambahan (opsional)..."
-                  class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-semibold" />
-              </div>
-
-              <div class="grid grid-cols-2 gap-2 pt-1">
-                <button type="button" onclick="closeMoveMachineModal()"
-                  class="py-3 rounded-2xl ig-btn-secondary text-xs font-extrabold">
-                  Batal
-                </button>
-                <button type="submit"
-                  class="py-3 rounded-2xl ig-btn-primary text-xs font-extrabold">
-                  Catat Pindah Mesin
-                </button>
-              </div>
-            </form>
-          </div>
-        `;
-      }
-
-      // 5. Modal Edit Karyawan
-      if (state.editOpModal) {
-        const m = state.editOpModal;
-        html += `
-          <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-            <form onsubmit="saveEditOperator(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3 shadow-2xl">
-              <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                <h3 class="font-black text-base text-slate-900">Edit Karyawan (${esc(m.id)})</h3>
-                <button type="button" onclick="closeEditOpModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">Nama Lengkap</label>
-                <input type="text" required value="${esc(m.name)}" oninput="state.editOpModal.name = this.value"
-                  class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold" />
-              </div>
-              <div class="grid grid-cols-2 gap-2">
-                <div>
-                  <label class="block text-xs font-bold text-slate-600 mb-1">Peran</label>
-                  <select onchange="state.editOpModal.role = this.value; render();"
-                    class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
-                    ${["Operator", "QC", "Setter", "Koordinator", "Admin"].map(r => `
-                      <option value="${r}" ${m.role === r ? "selected" : ""}>${r}</option>
-                    `).join("")}
-                  </select>
-                </div>
-                <div>
-                  <label class="block text-xs font-bold text-slate-600 mb-1">Grup Shift</label>
-                  <select onchange="state.editOpModal.group = this.value"
-                    class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
-                    ${["GRUP A", "GRUP B", "GRUP C", "ADMIN"].map(g => `
-                      <option value="${g}" ${m.group === g ? "selected" : ""}>${g}</option>
-                    `).join("")}
-                  </select>
-                </div>
-              </div>
-              ${m.role !== "Operator" ? `
-                <div>
-                  <label class="block text-xs font-bold text-slate-600 mb-1">PIN Akses Staf</label>
-                  <input type="text" value="${esc(m.pin)}" oninput="state.editOpModal.pin = this.value"
-                    placeholder="Kosongkan untuk PIN default peran"
-                    class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold" />
                 </div>
               ` : ""}
-              <div class="grid grid-cols-2 gap-2 pt-1">
-                <button type="button" onclick="closeEditOpModal()" class="py-2.5 rounded-xl ig-btn-secondary text-xs font-extrabold">Batal</button>
-                <button type="submit" class="py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold">Simpan</button>
+
+              <div class="flex gap-2 pt-1">
+                <button type="button" onclick="clearMachineSetup()"
+                  class="px-3.5 py-2.5 rounded-xl bg-rose-50 text-rose-600 text-xs font-extrabold">
+                  Hapus Semua
+                </button>
+                <button type="submit"
+                  class="flex-1 py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold">
+                  Simpan Daftar Casing
+                </button>
               </div>
             </form>
-          </div>
-        `;
-      }
-
-      // 6. Modal Edit Item & Target
-      if (state.editTargetModal) {
-        const m = state.editTargetModal;
-        const meta = getProdDivMeta(m.division);
-        html += `
-          <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-            <form onsubmit="saveEditTarget(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3 shadow-2xl">
-              <div class="flex items-start justify-between border-b border-slate-100 pb-2.5">
-                <div>
-                  <div class="text-[11px] font-bold text-[#0095f6]">Edit ${esc(meta.itemNoun)}</div>
-                  <h3 class="font-black text-base text-slate-900">Ubah Data & Target</h3>
-                </div>
-                <button type="button" onclick="closeEditTargetModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
-              </div>
-              <div class="grid grid-cols-2 gap-2">
-                <div>
-                  <label class="block text-xs font-bold text-slate-600 mb-1">Divisi</label>
-                  <select onchange="state.editTargetModal.assemblyDiv = this.value"
-                    class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
-                    ${ASSEMBLY_DIVISIONS.map(d => `
-                      <option value="${d}" ${m.assemblyDiv === d ? "selected" : ""}>${d}</option>
-                    `).join("")}
-                  </select>
-                </div>
-                <div>
-                  <label class="block text-xs font-bold text-slate-600 mb-1">Bagian</label>
-                  <select onchange="state.editTargetModal.division = this.value; render();"
-                    class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
-                    ${["Sablon", "Cat Semprot", "ROTARI"].map(divName => `
-                      <option value="${divName}" ${m.division === divName ? "selected" : ""}>${divName}</option>
-                    `).join("")}
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">Nama ${esc(meta.itemNoun)}</label>
-                <input type="text" required value="${esc(m.item)}"
-                  oninput="state.editTargetModal.item = this.value"
-                  class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-extrabold uppercase" />
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">Target Standar (pcs/shift)</label>
-                <input type="number" min="0" inputmode="numeric" value="${esc(m.qty)}"
-                  oninput="state.editTargetModal.qty = this.value"
-                  placeholder="0 jika belum ada target"
-                  class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-sm font-black text-[#0095f6]" />
-              </div>
-              <div class="grid grid-cols-2 gap-2 pt-1">
-                <button type="button" onclick="closeEditTargetModal()" class="py-2.5 rounded-xl ig-btn-secondary text-xs font-extrabold">Batal</button>
-                <button type="submit" class="py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold">Simpan</button>
-              </div>
-            </form>
-          </div>
-        `;
-      }
-
-      // 7. Modal Konfirmasi Hapus
-      if (state.confirmModal) {
-        const cm = state.confirmModal;
-        const okCall = cm.confirmArg !== undefined
-          ? `${cm.onConfirm}('${escJsAttr(cm.confirmArg)}')`
-          : `${cm.onConfirm}()`;
-        html += `
-          <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-            <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl">
-              <div class="space-y-1">
-                <h3 class="font-black text-base text-slate-900">${esc(cm.title)}</h3>
-                <p class="text-xs font-medium text-slate-600 leading-relaxed">${esc(cm.message)}</p>
-              </div>
-              <div class="grid grid-cols-2 gap-2 pt-1">
-                <button type="button" onclick="closeConfirmModal()"
-                  class="py-3 rounded-2xl ig-btn-secondary text-xs font-extrabold">Batal</button>
-                <button type="button" onclick="${okCall}"
-                  class="py-3 rounded-2xl bg-rose-600 text-white text-xs font-extrabold">${esc(cm.confirmLabel || "Ya, Hapus")}</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }
-
-      return html;
-    }
-
-    // --- LAYAR LOGIN ---
-    function renderLoginSuggestionsHtml() {
-      const q = String(state.loginQuery || "").trim();
-      let list = [];
-      let headerText = "";
-
-      if (q) {
-        list = findMatchingUsers(q).slice(0, 12);
-        headerText = list.length > 0 ? `Hasil Pencarian (${list.length})` : "";
-      } else if (state.loginGroupFilter) {
-        list = state.operators
-          .filter(o => (o.group || "GRUP A") === state.loginGroupFilter)
-          .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-        headerText = `Daftar Nama ${state.loginGroupFilter} (${list.length})`;
-      } else {
-        return "";
-      }
-
-      if (list.length === 0) {
-        return `
-          <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 text-center text-xs text-slate-500">
-            ${state.operatorsLoading
-              ? "Sedang memuat daftar nama dari server..."
-              : `Tidak ada nama yang cocok dengan "<b>${esc(q || state.loginGroupFilter)}</b>".`}
           </div>
         `;
       }
 
       return `
-        <div class="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-          <div class="px-3 py-1.5 bg-[#fafafa] border-b border-slate-100 flex items-center justify-between text-[10.5px] font-extrabold text-slate-600">
-            <span>${esc(headerText)}</span>
-            <span class="text-[#0095f6]">Ketuk nama Anda</span>
-          </div>
-          <div class="max-h-52 overflow-y-auto divide-y divide-slate-100">
-            ${list.map(op => {
-              const selected = state.loginSelectedUser && sameId(state.loginSelectedUser.id, op.id);
-              const isStaff = op.role !== "Operator";
-              return `
-                <button type="button" onclick="selectLoginUser('${escJsAttr(op.id)}')"
-                  class="w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2 transition ${selected ? 'bg-sky-50' : 'hover:bg-slate-50'}">
-                  <div class="min-w-0">
-                    <div class="text-xs font-extrabold text-slate-900 truncate">${esc(op.name)}</div>
-                    <div class="text-[10.5px] text-slate-500 font-semibold">
-                      ID: ${esc(op.id)} • ${esc(op.group || "-")}
-                    </div>
+        <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <form onsubmit="saveMachineSetup(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3.5 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <div class="text-xs font-bold text-[#0095f6]">${esc(m.division)} • ${esc(m.unitName)}</div>
+                <h3 class="font-extrabold text-base text-slate-900">Keterangan Mesin</h3>
+              </div>
+              <button type="button" onclick="closeSetupModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Keterangan / Item Setup Mesin</label>
+              <input type="text" value="${esc(m.setupItem)}"
+                oninput="state.setupModal.setupItem = this.value"
+                placeholder="Mis: SETUP BOTOL 250ML"
+                class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-black uppercase" />
+            </div>
+
+            <div class="flex gap-2">
+              <button type="button" onclick="clearMachineSetup()"
+                class="px-3.5 py-2.5 rounded-xl bg-rose-50 text-rose-600 text-xs font-extrabold">
+                Hapus
+              </button>
+              <button type="submit"
+                class="flex-1 py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold">
+                Simpan
+              </button>
+            </div>
+          </form>
+        </div>
+      `;
+    }
+
+    // --- MODAL PINDAH MESIN (OPERATOR) ---
+    function renderMoveUnifiedItemSuggestionsHtml() {
+      if (!state.moveMachineModal) return "";
+      const m = state.moveMachineModal;
+      const q = String(m.toItem || "").trim();
+      const matchingItems = q
+        ? getMasterItemsForDivision(m.toDivision, m.toAssemblyDivFilter, q)
+        : (m.toAssemblyDivFilter !== "ALL"
+            ? getMasterItemsForDivision(m.toDivision, m.toAssemblyDivFilter, "").slice(0, 6)
+            : getRecentItemsForUnit(m.toDivision, m.toUnitId, "ALL"));
+
+      if (matchingItems.length === 0) return "";
+
+      return `
+        <div class="max-h-28 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white mt-1">
+          ${matchingItems.map(it => `
+            <button type="button" onclick="selectMoveMasterItem('${escJsAttr(it.assemblyDiv)}','${escJsAttr(it.item)}')"
+              class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-sky-50 transition">
+              <div class="flex items-center gap-1.5 min-w-0">
+                ${it.assemblyDiv ? getAssemblyDivBadge(it.assemblyDiv, "sm") : ""}
+                <span class="text-xs font-extrabold text-slate-900 uppercase truncate">${esc(it.item)}</span>
+              </div>
+              <span class="text-[10px] font-extrabold text-[#0095f6] shrink-0">Pilih</span>
+            </button>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    function renderMoveMachineModal() {
+      if (!state.moveMachineModal) return "";
+      const m = state.moveMachineModal;
+      const toMachines = getMachinesForDivision(m.toDivision);
+      const activeDivCode = m.toAssemblyDiv || (m.toAssemblyDivFilter !== "ALL" ? m.toAssemblyDivFilter : "ALL");
+
+      return `
+        <div class="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-3 pt-6 overflow-y-auto">
+          <form onsubmit="saveMoveMachine(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <div class="text-xs font-bold text-amber-600">Shift ${esc(m.shift)} • ${formatShortIndoDate(state.date)}</div>
+                <h3 class="font-extrabold text-base text-slate-900">Pindah Mesin Produksi</h3>
+              </div>
+              <button type="button" onclick="closeMoveMachineModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
+            </div>
+
+            <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs">
+              <div>
+                <div class="text-[10px] font-extrabold uppercase text-amber-700">Dari Mesin Sebelumnya</div>
+                <div class="font-black text-slate-900">${esc(m.fromDivision)} • ${esc(m.fromUnitShort)}</div>
+                ${m.fromItem ? `<div class="text-[10.5px] font-bold text-slate-600 uppercase">Item: ${esc(m.fromItem)}</div>` : ""}
+              </div>
+              <span class="text-xl font-black text-amber-600">➔</span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">Divisi Tujuan</label>
+                <select onchange="handleMoveTargetDivChange(this.value)"
+                  class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                  <option value="Sablon" ${m.toDivision === "Sablon" ? "selected" : ""}>Sablon</option>
+                  <option value="Cat Semprot" ${m.toDivision === "Cat Semprot" ? "selected" : ""}>Cat Semprot</option>
+                  <option value="ROTARI" ${m.toDivision === "ROTARI" ? "selected" : ""}>ROTARI</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">Mesin / Pos Tujuan</label>
+                <select onchange="handleMoveTargetUnitChange(this.value)"
+                  class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                  ${toMachines.map(u => {
+                    const sc = state.schedules[getScheduleDocId(state.date, m.toDivision, m.shift, u.id)];
+                    const scLabel = sc && sc.item ? ` • ${sc.item}` : "";
+                    return `<option value="${esc(u.id)}" ${m.toUnitId === u.id ? "selected" : ""}>${esc(u.name)}${esc(scLabel)}</option>`;
+                  }).join("")}
+                </select>
+              </div>
+            </div>
+
+            <div class="space-y-2 p-3 rounded-2xl bg-[#fafafa] border border-slate-200/80">
+              <div class="flex items-center justify-between">
+                <label class="text-xs font-extrabold text-slate-700">Item yang Dikerjakan di Mesin Baru</label>
+                ${m.toAssemblyDiv ? getAssemblyDivBadge(m.toAssemblyDiv, "sm") : ""}
+              </div>
+
+              <div class="grid grid-cols-6 gap-1">
+                ${["ALL", ...ASSEMBLY_DIVISIONS].map(code => `
+                  <button type="button" onclick="setMoveAssemblyFilter('${code}')"
+                    class="py-1 rounded-lg text-[10.5px] font-extrabold transition ${activeDivCode === code ? 'bg-[#0095f6] text-white' : 'bg-white border border-slate-200 text-slate-600'}">
+                    ${code === "ALL" ? "Semua" : code}
+                  </button>
+                `).join("")}
+              </div>
+
+              <div class="relative flex items-center">
+                <input type="text" value="${esc(m.toItem)}"
+                  oninput="handleMoveUnifiedItemInput(this.value)"
+                  autocomplete="off"
+                  placeholder="Ketik / pilih item di mesin tujuan..."
+                  class="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-200 bg-white text-xs font-black uppercase focus:outline-none focus:border-[#0095f6]" />
+                ${m.toItem ? `
+                  <button type="button" onclick="state.moveMachineModal.toItem = ''; state.moveMachineModal.toAssemblyDiv = ''; render();"
+                    class="absolute right-2 w-6 h-6 rounded-full bg-slate-100 text-slate-500 text-xs font-black flex items-center justify-center">✕</button>
+                ` : ""}
+              </div>
+
+              <div id="moveUnifiedSuggestions">
+                ${renderMoveUnifiedItemSuggestionsHtml()}
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Alasan Pindah Mesin</label>
+              <div class="flex flex-wrap gap-1.5">
+                ${MOVE_MACHINE_REASONS.map(tag => {
+                  const active = m.reasonTag === tag;
+                  return `
+                    <button type="button" onclick="selectMoveReasonTag('${escJsAttr(tag)}')"
+                      class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold transition ${active ? 'bg-amber-600 text-white' : 'ig-btn-secondary'}">
+                      ${esc(tag)}
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Keterangan Tambahan (Opsional)</label>
+              <input type="text" value="${esc(m.note)}"
+                oninput="state.moveMachineModal.note = this.value"
+                placeholder="Mis: Tahap 2 sablon warna merah..."
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-medium" />
+            </div>
+
+            <button type="submit" class="w-full py-3 rounded-xl ig-btn-primary text-xs font-extrabold">
+              Simpan & Pindah ke Mesin Ini
+            </button>
+          </form>
+        </div>
+      `;
+    }
+
+    // --- MODAL INPUT & EDIT HASIL PRODUKSI (MULTI-ITEM & AUTO-SAVE DRAF) ---
+    function renderOutputUnifiedItemSuggestionsHtml(idx) {
+      const ent = state.inputModal?.entries?.[idx];
+      if (!ent || ent.lockedBySchedule) return "";
+      const q = normalizeItemName(ent.item);
+      const matchingItems = q
+        ? getMasterItemsForDivision(ent.division, ent.assemblyDivFilter, q)
+        : (ent.assemblyDivFilter !== "ALL"
+            ? getMasterItemsForDivision(ent.division, ent.assemblyDivFilter, "").slice(0, 6)
+            : getRecentItemsForUnit(ent.division, ent.unitId, "ALL"));
+
+      const exactExists = q && getMasterItemsForDivision(ent.division, "ALL", "").some(
+        x => x.item === q && (ent.assemblyDivFilter === "ALL" || x.assemblyDiv === ent.assemblyDivFilter)
+      );
+
+      if (matchingItems.length === 0 && (!q || exactExists)) return "";
+
+      return `
+        <div class="space-y-1 pt-1">
+          ${matchingItems.length > 0 ? `
+            <div class="max-h-28 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white">
+              ${matchingItems.map(it => `
+                <button type="button" onclick="selectOutputMasterItem(${idx},'${escJsAttr(it.assemblyDiv)}','${escJsAttr(it.item)}')"
+                  class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-sky-50 transition">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    ${it.assemblyDiv ? getAssemblyDivBadge(it.assemblyDiv, "sm") : ""}
+                    <span class="text-xs font-extrabold text-slate-900 uppercase truncate">${esc(it.item)}</span>
                   </div>
-                  <span class="px-2 py-0.5 rounded-full text-[9.5px] font-extrabold shrink-0 ${isStaff ? 'bg-violet-100 text-violet-700' : 'bg-emerald-50 text-emerald-700'}">
-                    ${isStaff ? esc(op.role) + " 🔒" : "Masuk →"}
-                  </span>
+                  <span class="text-[10px] font-extrabold text-[#0095f6] shrink-0">Pilih</span>
                 </button>
-              `;
-            }).join("")}
+              `).join("")}
+            </div>
+          ` : ""}
+          ${q && !exactExists ? `
+            <button type="button" onclick="registerAndSelectOutputItem(${idx})"
+              class="w-full py-1.5 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-extrabold hover:bg-emerald-100 transition">
+              + Gunakan & Simpan Item Baru "[${esc(ent.assemblyDiv || (ent.assemblyDivFilter !== 'ALL' ? ent.assemblyDivFilter : 'ALI'))}] ${esc(q)}"
+            </button>
+          ` : ""}
+        </div>
+      `;
+    }
+
+    function renderOutputModal() {
+      if (!state.inputModal) return "";
+      const m = state.inputModal;
+      const isEdit = Boolean(m.editId);
+      const isOperator = state.user && state.user.role === "Operator";
+      const activeDate = m.logDate || state.date;
+      const rot = getRotationInfo(activeDate);
+      const activeGroup = m.shift ? (rot.shiftToGroup[m.shift] || "GRUP A") : "";
+      const eligibleOps = m.shift ? getEligibleOperatorsForShift(activeDate, m.shift, true) : [];
+      const showMoveMachineShortcut = isOperator && !isEdit && m.entries.length === 1;
+
+      const totalDraftOk = m.entries.reduce((acc, ent) => acc + (Math.max(0, Math.floor(Number(ent.ok || 0)) || 0)), 0);
+      const totalDraftNg = m.entries.reduce((acc, ent) => acc + (Math.max(0, Math.floor(Number(ent.ng || 0)) || 0)), 0);
+
+      return `
+        <div class="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-3 pt-5 overflow-y-auto">
+          <form onsubmit="saveOutputLog(event)" class="bg-white w-full max-w-md rounded-3xl p-5 space-y-3.5 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <div class="text-xs font-bold ${isEdit ? 'text-amber-600' : 'text-[#0095f6]'}">
+                  ${isEdit ? "Koreksi Laporan Produksi" : "Setor Hasil Kerja"} • ${formatShortIndoDate(activeDate)}
+                </div>
+                <h3 class="font-extrabold text-base text-slate-900">
+                  ${isEdit ? "Edit Hasil OK / NG" : "Input Hasil Produksi"}
+                </h3>
+              </div>
+              <button type="button" onclick="closeOutputModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
+            </div>
+
+            ${m.restoredDraft ? `
+              <div class="px-3 py-2 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-between gap-2 text-[11px]">
+                <span class="font-bold text-sky-900">💾 Draf ketikan sebelumnya dipulihkan otomatis.</span>
+                <button type="button" onclick="discardOutputDraft()" class="text-[#0095f6] font-extrabold shrink-0">Reset</button>
+              </div>
+            ` : ""}
+
+            ${showMoveMachineShortcut ? `
+              <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-amber-50/90 border border-amber-200 text-xs">
+                <span class="font-bold text-amber-900">Pindah mesin di tengah shift?</span>
+                <button type="button" onclick="switchFromOutputToMoveMachine()"
+                  class="px-2.5 py-1 rounded-xl bg-amber-600 text-white text-[11px] font-extrabold shrink-0">
+                  ⇄ Pindah Mesin
+                </button>
+              </div>
+            ` : ""}
+
+            ${isOperator ? `
+              <div class="px-3 py-2 rounded-2xl bg-[#fafafa] border border-slate-200/80 flex items-center justify-between gap-2 text-xs">
+                <div class="min-w-0">
+                  <span class="text-slate-500 font-semibold">Operator:</span>
+                  <b class="text-slate-900 truncate">${esc(state.user.name)}</b>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span class="text-[10.5px] font-bold text-slate-500">Shift:</span>
+                  <select onchange="handleOutputModalShiftChange(this.value)"
+                    class="px-2 py-1 rounded-lg bg-sky-50 border border-sky-200 text-[#0095f6] text-[11px] font-black">
+                    <option value="PAGI" ${m.shift === "PAGI" ? "selected" : ""}>PAGI</option>
+                    <option value="SIANG" ${m.shift === "SIANG" ? "selected" : ""}>SIANG</option>
+                    <option value="MALAM" ${m.shift === "MALAM" ? "selected" : ""}>MALAM</option>
+                  </select>
+                </div>
+              </div>
+            ` : `
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">Shift</label>
+                  <select onchange="handleOutputModalShiftChange(this.value)"
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                    <option value="" ${!m.shift ? "selected" : ""}>-- Pilih Shift --</option>
+                    <option value="PAGI" ${m.shift === "PAGI" ? "selected" : ""}>PAGI</option>
+                    <option value="SIANG" ${m.shift === "SIANG" ? "selected" : ""}>SIANG</option>
+                    <option value="MALAM" ${m.shift === "MALAM" ? "selected" : ""}>MALAM</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">Operator${activeGroup ? ` (${esc(activeGroup)})` : ""}</label>
+                  <select onchange="state.inputModal.operatorId = this.value"
+                    ${!m.shift ? "disabled" : ""}
+                    class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold ${!m.shift ? 'opacity-60' : ''}">
+                    <option value="" ${!m.operatorId ? "selected" : ""}>${m.shift ? "-- Pilih Operator --" : "-- Pilih Shift Dulu --"}</option>
+                    ${eligibleOps.map(op => `
+                      <option value="${esc(op.id)}" ${sameId(m.operatorId, op.id) ? "selected" : ""}>${esc(op.name)}</option>
+                    `).join("")}
+                    ${m.operatorId && !eligibleOps.some(o => sameId(o.id, m.operatorId)) ? `
+                      <option value="${esc(m.operatorId)}" selected>${esc(m.operatorId)}</option>
+                    ` : ""}
+                  </select>
+                </div>
+              </div>
+            `}
+
+            <div class="space-y-3">
+              ${m.entries.map((ent, idx) => {
+                const machines = ent.division ? getMachinesForDivision(ent.division) : [];
+                const activeDivCode = ent.assemblyDiv || (ent.assemblyDivFilter !== "ALL" ? ent.assemblyDivFilter : "ALL");
+                const ngCount = Math.max(0, Math.floor(Number(ent.ng || 0)) || 0);
+                const tgt = (ent.division && ent.item) ? findTargetForLog(ent.division, ent.item, ent.assemblyDiv) : null;
+
+                return `
+                  <div class="p-3 rounded-2xl border ${ent.lockedBySchedule ? 'bg-sky-50/40 border-sky-200' : 'bg-[#fafafa] border-slate-200/90'} space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[11px] font-black uppercase tracking-wide ${ent.lockedBySchedule ? 'text-[#0095f6]' : 'text-slate-700'}">
+                        ${m.entries.length > 1 ? `Item / Mesin #${idx + 1}` : (ent.lockedBySchedule ? "Tugas Mesin dari Jadwal" : "Detail Item & Mesin")}
+                      </span>
+                      ${m.entries.length > 1 && !isEdit ? `
+                        <button type="button" onclick="removeOutputEntryRow(${idx})"
+                          class="px-2 py-0.5 rounded-lg bg-rose-50 text-rose-600 text-[10.5px] font-extrabold">
+                          Hapus Baris
+                        </button>
+                      ` : ""}
+                    </div>
+
+                    ${ent.lockedBySchedule ? `
+                      <div class="p-2.5 rounded-xl bg-white border border-sky-200/90 space-y-1">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="px-2 py-0.5 rounded-md bg-[#0095f6] text-white text-[11px] font-black">${esc(ent.unitShort || ent.unitId)}</span>
+                          <span class="text-[11px] font-bold text-slate-500">${esc(ent.division)}</span>
+                          ${ent.assemblyDiv ? getAssemblyDivBadge(ent.assemblyDiv, "sm") : ""}
+                        </div>
+                        <div class="text-sm font-black text-slate-900 uppercase leading-tight">${esc(ent.item)}</div>
+                      </div>
+                    ` : `
+                      <div class="grid grid-cols-2 gap-2">
+                        <div>
+                          <label class="block text-[10.5px] font-bold text-slate-500 mb-1">Divisi</label>
+                          <select onchange="handleOutputModalDivChange(${idx}, this.value)"
+                            class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold">
+                            <option value="" ${!ent.division ? "selected" : ""}>-- Pilih Divisi --</option>
+                            <option value="Sablon" ${ent.division === "Sablon" ? "selected" : ""}>Sablon</option>
+                            <option value="Cat Semprot" ${ent.division === "Cat Semprot" ? "selected" : ""}>Cat Semprot</option>
+                            <option value="ROTARI" ${ent.division === "ROTARI" ? "selected" : ""}>ROTARI</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label class="block text-[10.5px] font-bold text-slate-500 mb-1">Mesin / Pos</label>
+                          <select onchange="handleOutputModalUnitChange(${idx}, this.value)"
+                            ${!ent.division ? "disabled" : ""}
+                            class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold ${!ent.division ? 'opacity-60' : ''}">
+                            <option value="" ${!ent.unitId ? "selected" : ""}>${ent.division ? "-- Pilih Mesin / Pos --" : "-- Pilih Divisi Dulu --"}</option>
+                            ${machines.map(u => `
+                              <option value="${esc(u.id)}" ${ent.unitId === u.id ? "selected" : ""}>${esc(u.name)}</option>
+                            `).join("")}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div class="space-y-1.5">
+                        <div class="flex items-center justify-between">
+                          <label class="text-[10.5px] font-bold text-slate-500">Brand & Nama Item</label>
+                          ${ent.assemblyDiv ? getAssemblyDivBadge(ent.assemblyDiv, "sm") : ""}
+                        </div>
+                        <div class="grid grid-cols-6 gap-1">
+                          ${["ALL", ...ASSEMBLY_DIVISIONS].map(code => `
+                            <button type="button" onclick="setOutputAssemblyFilter(${idx}, '${code}')"
+                              class="py-1 rounded-lg text-[10px] font-extrabold transition ${activeDivCode === code ? 'bg-[#0095f6] text-white' : 'bg-white border border-slate-200 text-slate-600'}">
+                              ${code === "ALL" ? "Semua" : code}
+                            </button>
+                          `).join("")}
+                        </div>
+                        <div class="relative flex items-center">
+                          <input type="text" value="${esc(ent.item)}"
+                            oninput="handleOutputUnifiedItemInput(${idx}, this.value)"
+                            autocomplete="off"
+                            placeholder="Ketik / pilih item..."
+                            class="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-200 bg-white text-xs font-black uppercase focus:outline-none focus:border-[#0095f6]" />
+                          ${ent.item ? `
+                            <button type="button" onclick="state.inputModal.entries[${idx}].item = ''; state.inputModal.entries[${idx}].assemblyDiv = ''; saveOutputDraft(); render();"
+                              class="absolute right-2 w-6 h-6 rounded-full bg-slate-100 text-slate-500 text-xs font-black flex items-center justify-center">✕</button>
+                          ` : ""}
+                        </div>
+                        <div id="outputUnifiedSuggestions_${idx}">
+                          ${renderOutputUnifiedItemSuggestionsHtml(idx)}
+                        </div>
+                      </div>
+                    `}
+
+                    ${tgt && Number(tgt.qty) > 0 ? `
+                      <div class="px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 flex items-center justify-between text-[10.5px]">
+                        <span class="font-bold text-slate-500">Standar Target Shift:</span>
+                        <span class="font-black text-[#0095f6]">${Number(tgt.qty).toLocaleString("id-ID")} pcs</span>
+                      </div>
+                    ` : ""}
+
+                    <div class="grid grid-cols-2 gap-2.5">
+                      <div class="p-2 rounded-xl bg-emerald-50 border border-emerald-200">
+                        <label class="block text-[10px] font-extrabold text-emerald-700 uppercase mb-0.5">Hasil OK (Bagus)</label>
+                        <input type="number" min="0" inputmode="numeric" value="${esc(ent.ok)}"
+                          oninput="state.inputModal.entries[${idx}].ok = this.value; saveOutputDraft();"
+                          placeholder="0"
+                          class="w-full bg-white px-2.5 py-1.5 rounded-lg border border-emerald-200 text-base font-black text-emerald-700" />
+                      </div>
+                      <div class="p-2 rounded-xl bg-rose-50 border border-rose-200">
+                        <label class="block text-[10px] font-extrabold text-rose-700 uppercase mb-0.5">Hasil NG (Reject)</label>
+                        <input type="number" min="0" inputmode="numeric" value="${esc(ent.ng)}"
+                          oninput="state.inputModal.entries[${idx}].ng = this.value; saveOutputDraft(); if ((Number(this.value) > 0) !== (${ngCount} > 0)) render();"
+                          placeholder="0"
+                          class="w-full bg-white px-2.5 py-1.5 rounded-lg border border-rose-200 text-base font-black text-rose-700" />
+                      </div>
+                    </div>
+
+                    ${ngCount > 0 || ent.rejectType ? `
+                      <div class="p-2 rounded-xl bg-rose-50/70 border border-rose-200/80 space-y-1">
+                        <label class="block text-[10px] font-extrabold text-rose-700">Jenis Reject NG (Opsional)</label>
+                        <div class="flex flex-wrap gap-1">
+                          ${REJECT_TYPE_TAGS.map(tag => {
+                            const active = ent.rejectType === tag;
+                            return `
+                              <button type="button" onclick="toggleOutputRejectTag(${idx}, '${escJsAttr(tag)}')"
+                                class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold transition ${active ? 'bg-rose-600 text-white' : 'bg-white border border-rose-200 text-rose-700'}">
+                                ${esc(tag)}
+                              </button>
+                            `;
+                          }).join("")}
+                        </div>
+                      </div>
+                    ` : ""}
+
+                    <input type="text" value="${esc(ent.note)}"
+                      oninput="state.inputModal.entries[${idx}].note = this.value; saveOutputDraft();"
+                      placeholder="Keterangan singkat (opsional)..."
+                      class="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-medium" />
+                  </div>
+                `;
+              }).join("")}
+            </div>
+
+            ${!isEdit ? `
+              <button type="button" onclick="addOutputEntryRow()"
+                class="w-full py-2.5 rounded-xl bg-sky-50 border border-dashed border-sky-300 text-[#0095f6] text-xs font-extrabold hover:bg-sky-100/70 transition">
+                + Tambah Item / Mesin Lainnya (Ganti Barang)
+              </button>
+            ` : ""}
+
+            <button type="submit" class="w-full py-3 rounded-xl ig-btn-primary text-xs font-extrabold">
+              ${isEdit
+                ? "Simpan Perubahan Laporan"
+                : (m.entries.length > 1
+                    ? `Simpan ${m.entries.length} Setoran (${totalDraftOk.toLocaleString("id-ID")} OK / ${totalDraftNg.toLocaleString("id-ID")} NG)`
+                    : "Simpan Hasil Produksi")}
+            </button>
+          </form>
+        </div>
+      `;
+    }
+
+    // --- MODAL EDIT KARYAWAN (ADMIN) ---
+    function renderEditOpModal() {
+      if (!state.editOpModal) return "";
+      const m = state.editOpModal;
+      return `
+        <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <form onsubmit="saveEditOperator(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3.5 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <div class="text-xs font-bold text-[#0095f6]">ID Karyawan: ${esc(m.id)}</div>
+                <h3 class="font-extrabold text-base text-slate-900">Edit Data Karyawan</h3>
+              </div>
+              <button type="button" onclick="closeEditOpModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Nama Lengkap</label>
+              <input type="text" required value="${esc(m.name)}"
+                oninput="state.editOpModal.name = this.value"
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold" />
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">Jabatan / Peran</label>
+                <select onchange="state.editOpModal.role = this.value; render();"
+                  class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                  <option value="Operator" ${m.role === "Operator" ? "selected" : ""}>Operator</option>
+                  <option value="QC" ${m.role === "QC" ? "selected" : ""}>QC</option>
+                  <option value="Setter" ${m.role === "Setter" ? "selected" : ""}>Setter</option>
+                  <option value="Koordinator" ${m.role === "Koordinator" ? "selected" : ""}>Koordinator</option>
+                  <option value="Admin" ${m.role === "Admin" ? "selected" : ""}>Admin</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">Grup Shift</label>
+                <select onchange="state.editOpModal.group = this.value"
+                  class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                  <option value="GRUP A" ${m.group === "GRUP A" ? "selected" : ""}>GRUP A</option>
+                  <option value="GRUP B" ${m.group === "GRUP B" ? "selected" : ""}>GRUP B</option>
+                  <option value="GRUP C" ${m.group === "GRUP C" ? "selected" : ""}>GRUP C</option>
+                  <option value="ADMIN" ${m.group === "ADMIN" ? "selected" : ""}>ADMIN</option>
+                </select>
+              </div>
+            </div>
+
+            ${m.role !== "Operator" ? `
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">Kode PIN Akses Staf</label>
+                <input type="text" inputmode="numeric" value="${esc(m.pin)}"
+                  oninput="state.editOpModal.pin = this.value"
+                  placeholder="Contoh: 1234"
+                  class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold" />
+              </div>
+            ` : ""}
+
+            <button type="submit" class="w-full py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold">
+              Simpan Perubahan
+            </button>
+          </form>
+        </div>
+      `;
+    }
+
+    // --- MODAL EDIT MASTER ITEM & TARGET (ADMIN) ---
+    function renderEditTargetModal() {
+      if (!state.editTargetModal) return "";
+      const m = state.editTargetModal;
+      const meta = getProdDivMeta(m.division);
+      return `
+        <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <form onsubmit="saveEditTarget(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3.5 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <div class="text-xs font-bold text-[#0095f6]">Master Item & Standar Target</div>
+                <h3 class="font-extrabold text-base text-slate-900">Edit ${esc(meta.itemNoun)}</h3>
+              </div>
+              <button type="button" onclick="closeEditTargetModal()" class="w-8 h-8 rounded-full bg-[#efefef] text-slate-600 font-bold">✕</button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">1. Divisi</label>
+                <select onchange="state.editTargetModal.assemblyDiv = this.value"
+                  class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                  ${ASSEMBLY_DIVISIONS.map(d => `<option value="${d}" ${m.assemblyDiv === d ? "selected" : ""}>${d}</option>`).join("")}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">2. Bagian</label>
+                <select onchange="state.editTargetModal.division = this.value; render();"
+                  class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
+                  <option value="Sablon" ${m.division === "Sablon" ? "selected" : ""}>Sablon</option>
+                  <option value="Cat Semprot" ${m.division === "Cat Semprot" ? "selected" : ""}>Cat Semprot</option>
+                  <option value="ROTARI" ${m.division === "ROTARI" ? "selected" : ""}>ROTARI</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Nama ${esc(meta.itemNoun)}</label>
+              <input type="text" required value="${esc(m.item)}"
+                oninput="state.editTargetModal.item = this.value"
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-black uppercase" />
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Target Produksi (pcs / shift)</label>
+              <input type="number" min="0" inputmode="numeric" value="${esc(m.qty)}"
+                oninput="state.editTargetModal.qty = this.value"
+                placeholder="0 (jika belum ada target)"
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold" />
+            </div>
+
+            <button type="submit" class="w-full py-2.5 rounded-xl ig-btn-primary text-xs font-extrabold">
+              Simpan Perubahan
+            </button>
+          </form>
+        </div>
+      `;
+    }
+
+    // --- HALAMAN LOGIN ---
+    function renderLoginSuggestionsHtml() {
+      const q = String(state.loginQuery || "").trim();
+      const grp = state.loginGroupFilter;
+
+      if (!q && !grp) {
+        if (state.operatorsLoading) {
+          return `<div class="text-center text-[11px] font-semibold text-slate-400 py-1">Menghubungkan daftar karyawan...</div>`;
+        }
+        return "";
+      }
+
+      let matches = [];
+      if (q) {
+        matches = findMatchingUsers(q);
+      } else if (grp) {
+        matches = state.operators
+          .filter(o => (o.group || "GRUP A") === grp)
+          .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+      }
+
+      if (matches.length === 0) {
+        return `
+          <div class="text-center text-xs font-semibold text-slate-400 py-2">
+            Nama atau ID tidak ditemukan.
+          </div>
+        `;
+      }
+
+      const shown = matches.slice(0, 12);
+      return `
+        <div class="space-y-1.5">
+          ${grp && !q ? `
+            <div class="flex items-center justify-between px-1 text-[11px] font-bold text-slate-500">
+              <span>Anggota ${esc(grp)} (${matches.length})</span>
+              <button type="button" onclick="setLoginGroupFilter('${escJsAttr(grp)}')" class="text-[#0095f6]">Tutup</button>
+            </div>
+          ` : ""}
+          <div class="max-h-52 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-2xl bg-white">
+            ${shown.map(op => `
+              <button type="button" onclick="selectLoginUser('${escJsAttr(op.id)}')"
+                class="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-sky-50 active:bg-sky-100 transition">
+                <div class="min-w-0">
+                  <div class="text-xs font-extrabold text-slate-900 truncate">${esc(op.name)}</div>
+                  <div class="text-[10.5px] text-slate-500 font-semibold">${esc(op.id)} • ${esc(op.role)} • ${esc(op.group || "-")}</div>
+                </div>
+                <span class="px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold shrink-0 ${op.role === 'Operator' ? 'bg-sky-50 text-[#0095f6]' : 'bg-amber-50 text-amber-700'}">
+                  ${op.role === "Operator" ? "Masuk →" : "PIN"}
+                </span>
+              </button>
+            `).join("")}
           </div>
         </div>
       `;
     }
 
     function renderLogin() {
-      const selected = state.loginSelectedUser;
-      const showPin = Boolean(selected && selected.role !== "Operator");
+      const selUser = state.loginSelectedUser;
+      const showPin = Boolean(selUser && selUser.role !== "Operator");
       const groups = [
         { id: "GRUP A", label: "Grup A" },
         { id: "GRUP B", label: "Grup B" },
@@ -5656,445 +5562,550 @@
       ];
 
       return `
-        <div class="min-h-screen flex flex-col items-center justify-center px-4 py-8 bg-[#fafafa]">
-          <div class="w-full max-w-sm bg-white border border-[#dbdbdb] rounded-3xl p-6 space-y-5">
-            <div class="text-center space-y-2">
+        <div class="min-h-screen flex items-center justify-center p-4 bg-[#fafafa]">
+          <form onsubmit="submitLogin(event)" class="bg-white w-full max-w-sm rounded-3xl p-6 border border-[#dbdbdb] space-y-4">
+            <div class="text-center space-y-1.5 pt-1">
               <div class="w-16 h-16 mx-auto rounded-full p-[3px] ig-story-ring">
-                <div class="w-full h-full rounded-full bg-slate-900 text-white flex items-center justify-center text-2xl font-black border-2 border-white">
-                  P
+                <div class="w-full h-full rounded-full bg-slate-900 text-white flex items-center justify-center font-black text-xl border-2 border-white">
+                  PR
                 </div>
               </div>
-              <h1 class="text-xl font-black tracking-tight text-slate-900">PRINTING</h1>
-              <p class="text-xs font-medium text-slate-500">
-                Ketik nama/ID Anda atau pilih grup untuk masuk
-              </p>
+              <h1 class="text-xl font-black tracking-tight text-slate-900 pt-1">PRINTING</h1>
+              <p class="text-xs font-medium text-slate-500">Sablon • Cat Semprot • ROTARI</p>
             </div>
 
             ${state.loginError ? `
-              <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold text-center">
+              <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold text-center">
                 ${esc(state.loginError)}
               </div>
             ` : ""}
 
-            <form onsubmit="submitLogin(event)" class="space-y-3">
+            <div class="space-y-3">
               <div>
-                <input id="loginNameInput" type="text" value="${esc(state.loginQuery)}"
+                <label class="block text-xs font-bold text-slate-700 mb-1">Nama atau ID Karyawan</label>
+                <input id="loginNameInput" type="text" required
+                  value="${esc(state.loginQuery)}"
                   oninput="handleLoginNameInput(this.value)"
                   autocomplete="off"
-                  placeholder="Ketik Nama atau ID Karyawan..."
-                  class="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-[#fafafa] text-sm font-bold focus:outline-none focus:border-[#0095f6]" />
+                  placeholder="Ketik nama atau ID (mis. 2606824)"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-sm font-bold focus:outline-none focus:border-[#0095f6]" />
               </div>
 
-              <!-- Pilihan Grup Cepat (Memunculkan Daftar Nama di HP) -->
               <div class="grid grid-cols-4 gap-1.5">
                 ${groups.map(g => {
-                  const count = state.operators.filter(o => (o.group || "GRUP A") === g.id).length;
-                  const active = state.loginGroupFilter === g.id && !state.loginQuery;
+                  const active = state.loginGroupFilter === g.id;
                   return `
                     <button type="button" onclick="setLoginGroupFilter('${g.id}')"
-                      class="py-2 px-1 rounded-xl border text-center transition ${active ? 'bg-[#0095f6] text-white border-[#0095f6]' : 'bg-[#fafafa] text-slate-700 border-slate-200 hover:bg-slate-100'}">
-                      <div class="text-[11px] font-extrabold leading-tight">${g.label}</div>
-                      <div class="text-[9.5px] font-bold ${active ? 'text-sky-100' : 'text-slate-400'}">${count}</div>
+                      class="py-1.5 px-1 rounded-xl text-[10.5px] font-extrabold transition ${active ? 'bg-[#0095f6] text-white' : 'bg-[#fafafa] border border-slate-200 text-slate-700 hover:bg-slate-100'}">
+                      ${g.label}
                     </button>
                   `;
                 }).join("")}
               </div>
 
-              <div id="loginSuggestions">${renderLoginSuggestionsHtml()}</div>
-
-              <div id="loginPinWrapper" class="${showPin ? '' : 'hidden'} space-y-1.5 pt-1">
-                <label id="loginPinUserLabel" class="block text-[11px] font-extrabold text-violet-700">
-                  Kode Akses ${selected ? `(${esc(selected.name)})` : ""}
-                </label>
-                <input id="loginPinInput" type="password" inputmode="numeric" value="${esc(state.loginPinInput)}"
-                  oninput="handleLoginPinInput(this.value)"
-                  placeholder="Masukkan PIN Staf"
-                  class="w-full px-4 py-3 rounded-2xl border border-violet-200 bg-violet-50/40 text-sm font-black tracking-widest focus:outline-none focus:border-violet-500" />
+              <div id="loginSuggestions">
+                ${renderLoginSuggestionsHtml()}
               </div>
 
-              <button type="submit" class="w-full py-3 rounded-2xl ig-btn-primary text-sm font-extrabold">
+              <div id="loginPinWrapper" class="${showPin ? '' : 'hidden'} space-y-1">
+                <label id="loginPinUserLabel" class="block text-xs font-bold text-amber-700">
+                  Kode Akses ${selUser ? `(${esc(selUser.name)})` : "Staf"}
+                </label>
+                <input id="loginPinInput" type="password" inputmode="numeric"
+                  value="${esc(state.loginPinInput)}"
+                  oninput="handleLoginPinInput(this.value)"
+                  placeholder="Masukkan PIN"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-amber-300 bg-amber-50/40 text-sm font-bold focus:outline-none focus:border-[#0095f6]" />
+              </div>
+
+              <button type="submit" class="w-full py-3 rounded-xl ig-btn-primary text-xs font-extrabold">
                 Masuk
               </button>
-            </form>
+            </div>
+          </form>
+        </div>
+      `;
+    }
 
-            <div class="text-center text-[11px] text-slate-400 font-medium">
-              ${state.operatorsLoading
-                ? "Menyinkronkan daftar karyawan dari server..."
-                : `${state.operators.length} data karyawan siap`}
+    // --- NAVIGASI BAWAH ---
+    function getBottomNavIcon(id, active) {
+      const sw = active ? "2.3" : "1.8";
+      if (id === "jadwal") {
+        return `<svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>`;
+      }
+      if (id === "rekap") {
+        return `<svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>`;
+      }
+      return `<svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>`;
+    }
+
+    function renderBottomNav() {
+      const isOperator = state.user && state.user.role === "Operator";
+      const tabs = isOperator ? [
+        { id: "jadwal", label: "Jadwal" },
+        { id: "rekap", label: "Riwayat" }
+      ] : [
+        { id: "jadwal", label: "Jadwal" },
+        { id: "rekap", label: "Laporan" },
+        { id: "master", label: "Database" }
+      ];
+
+      return `
+        <nav class="ig-nav fixed bottom-0 inset-x-0 z-30" style="padding-bottom:env(safe-area-inset-bottom,0px)">
+          <div class="max-w-3xl mx-auto grid ${tabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}">
+            ${tabs.map(t => {
+              const active = state.activeTab === t.id;
+              return `
+                <button type="button" onclick="switchTab('${t.id}')"
+                  class="py-2.5 flex flex-col items-center gap-1 text-[10.5px] font-extrabold transition ${active ? 'text-[#0095f6]' : 'text-slate-400'}">
+                  ${getBottomNavIcon(t.id, active)}
+                  <span>${t.label}</span>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        </nav>
+      `;
+    }
+
+    // --- RENDER UTAMA ---
+    function renderConfirmModal() {
+      const c = state.confirmModal;
+      if (!c) return "";
+      const arg = c.confirmArg !== undefined ? `'${escJsAttr(c.confirmArg)}'` : "";
+      return `
+        <div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onclick="closeConfirmModal()">
+          <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl" onclick="event.stopPropagation()">
+            <div class="space-y-1 text-center pt-1">
+              <div class="w-12 h-12 mx-auto rounded-full bg-rose-50 text-rose-600 flex items-center justify-center text-xl font-black">!</div>
+              <h3 class="text-base font-black text-slate-900">${esc(c.title)}</h3>
+              <p class="text-xs text-slate-500 leading-relaxed">${esc(c.message)}</p>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" onclick="closeConfirmModal()" class="py-2.5 rounded-xl ig-btn-secondary text-xs font-extrabold">Batal</button>
+              <button type="button" onclick="${c.onConfirm}(${arg})" class="py-2.5 rounded-xl bg-rose-600 text-white text-xs font-extrabold">${esc(c.confirmLabel || "Hapus")}</button>
             </div>
           </div>
         </div>
       `;
     }
 
-    // --- RENDER UTAMA & NAVIGASI BAWAH ---
     function render() {
-      const root = document.getElementById("app");
-      if (!root) return;
+      const app = document.getElementById("app");
+      if (!app) return;
 
       if (!state.user) {
-        root.innerHTML = renderLogin() + `<div id="toastContainer"></div>`;
+        app.innerHTML = `${renderLogin()}<div id="toastContainer"></div>`;
         return;
       }
 
       const isOperator = state.user.role === "Operator";
       let content = "";
-      if (state.activeTab === "jadwal") {
-        content = isOperator ? renderOperatorDashboard() : renderAdminSchedule();
-      } else if (state.activeTab === "rekap") {
+      if (state.activeTab === "rekap") {
         content = renderRekap();
-      } else {
+      } else if (state.activeTab === "master" && !isOperator) {
         content = renderMaster();
+      } else {
+        content = isOperator ? renderOperatorDashboard() : renderAdminSchedule();
       }
 
-      const navItems = isOperator
-        ? [
-            { id: "jadwal", icon: "📅", label: "Jadwal" },
-            { id: "rekap", icon: "📊", label: "Riwayat" }
-          ]
-        : [
-            { id: "jadwal", icon: "📅", label: "Jadwal" },
-            { id: "rekap", icon: "📊", label: "Rekap" },
-            { id: "master", icon: "🗂️", label: "Database" }
-          ];
-
-      root.innerHTML = `
+      app.innerHTML = `
         ${renderHeader()}
-        <main class="max-w-3xl mx-auto px-3 pt-3">
-          ${content}
-        </main>
-
-        <nav class="fixed bottom-0 inset-x-0 z-30 ig-nav" style="padding-bottom: env(safe-area-inset-bottom, 0px)">
-          <div class="max-w-3xl mx-auto grid ${navItems.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}">
-            ${navItems.map(item => {
-              const active = state.activeTab === item.id;
-              return `
-                <button type="button" onclick="switchTab('${item.id}')"
-                  class="py-2.5 flex flex-col items-center justify-center gap-0.5 transition ${active ? 'text-[#0095f6]' : 'text-slate-400'}">
-                  <span class="text-base leading-none">${item.icon}</span>
-                  <span class="text-[11px] font-extrabold">${item.label}</span>
-                </button>
-              `;
-            }).join("")}
-          </div>
-        </nav>
-
-        ${renderModals()}
+        <main class="max-w-3xl mx-auto p-3">${content}</main>
+        ${renderBottomNav()}
+        ${renderCalendarModal()}
+        ${renderCellModal()}
+        ${renderSetupModal()}
+        ${renderMoveMachineModal()}
+        ${renderOutputModal()}
+        ${renderEditOpModal()}
+        ${renderEditTargetModal()}
+        ${renderConfirmModal()}
         <div id="toastContainer"></div>
       `;
     }
 
-    // --- KONEKSI & SINKRONISASI FIRESTORE (HEMAT KUOTA READS) ---
+    // --- KONEKSI FIREBASE REAL-TIME (HEMAT KUOTA READS) ---
     let unsubSchedules = null;
     let unsubLogs = null;
     let activeSyncWindow = { minDate: "", maxDate: "" };
-    let hiddenSinceTimestamp = 0;
+    let hiddenAtTimestamp = 0;
 
     function getSyncDateWindow(centerDateStr) {
-      const isOperator = state.user && state.user.role === "Operator";
-      if (isOperator) {
-        if (state.activeTab === "rekap" && state.rekapPeriodMode === "weekly") {
-          const wk = getWeekPeriodInfo(centerDateStr);
-          return {
-            minDate: shiftDateStr(wk.startDate, -1),
-            maxDate: shiftDateStr(wk.endDate, 1)
+      return {
+        minDate: shiftDateStr(centerDateStr, -21),
+        maxDate: shiftDateStr(centerDateStr, 14)
+      };
+    }
+
+    function hasAnyOpenModal() {
+      return Boolean(
+        state.calendarModal ||
+        state.cellModal ||
+        state.setupModal ||
+        state.inputModal ||
+        state.moveMachineModal ||
+        state.editOpModal ||
+        state.editTargetModal ||
+        state.confirmModal
+      );
+    }
+
+    function applyLoadedOperators(rawList) {
+      state.operatorsLoading = false;
+      state.operators = mergeWithDefaultSeeds(rawList);
+      saveLocalBackup();
+
+      if (state.user) {
+        const syncedUser = state.operators.find(o => sameId(o.id, state.user.id));
+        if (syncedUser) {
+          state.user = {
+            id: syncedUser.id,
+            name: syncedUser.name,
+            role: syncedUser.role,
+            group: syncedUser.group
           };
+          saveSession(state.user);
         }
-        return {
-          minDate: shiftDateStr(centerDateStr, -2),
-          maxDate: shiftDateStr(centerDateStr, 1)
-        };
       }
 
-      if (state.activeTab === "rekap" && state.rekapPeriodMode === "weekly") {
-        const wk = getWeekPeriodInfo(centerDateStr);
-        return {
-          minDate: shiftDateStr(wk.startDate, -2),
-          maxDate: shiftDateStr(wk.endDate, 2)
-        };
+      if (!state.user) {
+        const sugEl = document.getElementById("loginSuggestions");
+        if (sugEl) {
+          sugEl.innerHTML = renderLoginSuggestionsHtml();
+        }
+        return;
       }
-      return {
-        minDate: shiftDateStr(centerDateStr, -7),
-        maxDate: shiftDateStr(centerDateStr, 3)
-      };
+
+      if (!hasAnyOpenModal()) {
+        render();
+      }
+    }
+
+    async function fetchOperatorsRestFallback() {
+      try {
+        const url = `https://firestore.googleapis.com/v1/projects/${CUSTOM_FIREBASE_CONFIG.projectId}/databases/(default)/documents/operators?pageSize=300`;
+        const res = await fetch(url);
+        if (!res.ok) return false;
+        const json = await res.json();
+        const docs = Array.isArray(json.documents) ? json.documents : [];
+        const list = docs.map(doc => {
+          const docId = String(doc.name || "").split("/").pop();
+          const fields = doc.fields || {};
+          const parsed = {};
+          Object.keys(fields).forEach(k => {
+            const v = fields[k];
+            parsed[k] = v.stringValue ?? v.integerValue ?? v.doubleValue ?? v.booleanValue ?? "";
+          });
+          return normalizeOperatorRecord(docId, parsed);
+        });
+        applyLoadedOperators(list);
+        return true;
+      } catch (err) {
+        console.warn("REST fallback operators gagal:", err);
+        return false;
+      }
+    }
+
+    function handleSnapshotError(colName, err) {
+      console.error(`Snapshot error (${colName}):`, err);
+      state.dbError = `${colName}: ${err?.code || err?.message || "Akses ditolak"}`;
+      if (!hasAnyOpenModal()) {
+        render();
+      }
     }
 
     function stopWindowedListeners() {
       if (typeof unsubSchedules === "function") {
-        try { unsubSchedules(); } catch (_) {}
+        unsubSchedules();
         unsubSchedules = null;
       }
       if (typeof unsubLogs === "function") {
-        try { unsubLogs(); } catch (_) {}
+        unsubLogs();
         unsubLogs = null;
       }
     }
 
+    // Hanya dengarkan jadwal & laporan dalam rentang tanggal aktif (±3 minggu)
     function subscribeWindowedCollections(force = false) {
-      if (!db || !fb) return;
-      // Jangan buka listener jadwal & laporan jika belum ada pengguna yang login
-      if (!state.user) return;
-
+      if (!db || !fb || document.hidden) return;
       const { minDate, maxDate } = getSyncDateWindow(state.date);
-      const isInsideCurrentWindow =
-        activeSyncWindow.minDate &&
-        activeSyncWindow.maxDate &&
-        minDate >= activeSyncWindow.minDate &&
-        maxDate <= activeSyncWindow.maxDate;
 
-      if (!force && unsubSchedules && unsubLogs && isInsideCurrentWindow) {
+      if (
+        !force &&
+        unsubSchedules &&
+        unsubLogs &&
+        activeSyncWindow.minDate &&
+        state.date >= shiftDateStr(activeSyncWindow.minDate, 7) &&
+        state.date <= shiftDateStr(activeSyncWindow.maxDate, -3)
+      ) {
         return;
       }
 
       stopWindowedListeners();
       activeSyncWindow = { minDate, maxDate };
 
-      const qSchedules = fb.query(
+      const schedQuery = fb.query(
         fb.collection(db, "schedules"),
         fb.where("date", ">=", minDate),
         fb.where("date", "<=", maxDate)
       );
 
-      unsubSchedules = fb.onSnapshot(
-        qSchedules,
-        (snap) => {
-          state.dbConnected = true;
-          state.dbError = "";
-          const fresh = {};
-          Object.keys(state.schedules).forEach(k => {
-            const sc = state.schedules[k];
-            if (sc && (sc.date < minDate || sc.date > maxDate)) {
-              fresh[k] = sc;
-            }
-          });
-          snap.forEach(d => {
-            fresh[d.id] = d.data();
-          });
-          state.schedules = fresh;
-          state.initialSchedulesLoaded = true;
-          if (state.user && state.user.role === "Operator") {
-            autoFocusOperatorDivision(false);
+      unsubSchedules = fb.onSnapshot(schedQuery, snap => {
+        state.dbError = "";
+        const nextMap = {};
+        Object.keys(state.schedules || {}).forEach(k => {
+          const item = state.schedules[k];
+          if (item && (item.date < minDate || item.date > maxDate)) {
+            nextMap[k] = item;
           }
-          saveLocalBackup();
-          render();
-        },
-        (err) => {
-          console.error("Schedules listener error:", err);
-          state.dbError = err.message;
-          render();
+        });
+        snap.forEach(d => {
+          nextMap[d.id] = d.data();
+        });
+        state.schedules = nextMap;
+        saveLocalBackup();
+        if (state.user && state.user.role === "Operator" && !state.initialSchedulesLoaded) {
+          state.initialSchedulesLoaded = true;
+          autoFocusOperatorDivision(true);
         }
-      );
+        if (state.user && !hasAnyOpenModal()) render();
+      }, err => handleSnapshotError("schedules", err));
 
-      const qLogs = fb.query(
+      const logsQuery = fb.query(
         fb.collection(db, "logs"),
         fb.where("date", ">=", minDate),
         fb.where("date", "<=", maxDate)
       );
 
-      unsubLogs = fb.onSnapshot(
-        qLogs,
-        (snap) => {
-          state.dbConnected = true;
-          state.dbError = "";
-          const keptOutsideWindow = state.logs.filter(l => l && (l.date < minDate || l.date > maxDate));
-          const inWindow = [];
-          snap.forEach(d => inWindow.push({ id: d.id, ...d.data() }));
-          const merged = [...inWindow, ...keptOutsideWindow];
-          merged.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
-          state.logs = merged;
-          saveLocalBackup();
-          render();
-        },
-        (err) => {
-          console.error("Logs listener error:", err);
-          state.dbError = err.message;
-          render();
-        }
-      );
+      unsubLogs = fb.onSnapshot(logsQuery, snap => {
+        const outsideWindow = (state.logs || []).filter(l => l && (l.date < minDate || l.date > maxDate));
+        const insideWindow = [];
+        snap.forEach(d => insideWindow.push({ id: d.id, ...d.data() }));
+        const merged = [...insideWindow, ...outsideWindow];
+        merged.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+        state.logs = merged;
+        saveLocalBackup();
+        if (state.user && !hasAnyOpenModal()) render();
+      }, err => handleSnapshotError("logs", err));
     }
 
     function ensureDateInSyncWindow() {
-      if (!db || !fb || !state.user) return;
-      const { minDate, maxDate } = getSyncDateWindow(state.date);
-      const isInsideCurrentWindow =
-        activeSyncWindow.minDate &&
-        activeSyncWindow.maxDate &&
-        minDate >= activeSyncWindow.minDate &&
-        maxDate <= activeSyncWindow.maxDate;
-      if (!unsubSchedules || !unsubLogs || !isInsideCurrentWindow) {
-        subscribeWindowedCollections(true);
-      }
+      subscribeWindowedCollections(false);
     }
 
-    async function fetchMasterCollectionsOnce(fallbackTimer = null, forceRefresh = false) {
+    // Muat data master sekali baca (getDocs) agar tidak membebani kuota reads real-time
+    async function fetchMasterCollectionsOnce(fallbackTimer = null) {
       if (!db || !fb) return;
-
-      // Gunakan cache lokal jika umur data master < 10 menit dan tidak diminta paksa
-      const isMasterCacheFresh =
-        !forceRefresh &&
-        state.masterFetchedAt > 0 &&
-        (Date.now() - state.masterFetchedAt < MASTER_CACHE_TTL_MS) &&
-        state.operators.length > DEFAULT_SEED_OPERATORS.length &&
-        state.targets.length > 0;
-
-      if (isMasterCacheFresh) {
-        if (fallbackTimer) clearTimeout(fallbackTimer);
-        state.operatorsLoading = false;
-        state.dbConnected = true;
-        render();
-        return;
-      }
-
       try {
-        const [opsSnap, setupsSnap, targetsSnap] = await Promise.all([
+        const [opsSnap, setupsSnap, relSnap, tgtSnap] = await Promise.all([
           fb.getDocs(fb.collection(db, "operators")),
           fb.getDocs(fb.collection(db, "machine_setups")),
+          fb.getDocs(fb.collection(db, "releases")),
           fb.getDocs(fb.collection(db, "targets"))
         ]);
 
         if (fallbackTimer) clearTimeout(fallbackTimer);
-        state.dbConnected = true;
         state.dbError = "";
-        state.operatorsLoading = false;
 
-        const rawList = [];
-        opsSnap.forEach(d => rawList.push(normalizeOperatorRecord(d.id, d.data())));
-        state.operators = mergeWithDefaultSeeds(rawList);
-        if (state.user) {
-          const updatedMe = state.operators.find(o => sameId(o.id, state.user.id));
-          if (updatedMe) {
-            state.user = {
-              id: updatedMe.id,
-              name: updatedMe.name,
-              role: updatedMe.role,
-              group: updatedMe.group
-            };
-            saveSession(state.user);
-          }
-        }
+        const opsList = [];
+        opsSnap.forEach(d => opsList.push(normalizeOperatorRecord(d.id, d.data())));
+        applyLoadedOperators(opsList);
 
-        const setupMap = {};
-        setupsSnap.forEach(d => { setupMap[d.id] = d.data(); });
-        state.machineSetups = setupMap;
+        const setupsMap = {};
+        setupsSnap.forEach(d => { setupsMap[d.id] = d.data(); });
+        state.machineSetups = setupsMap;
+
+        const relMap = {};
+        relSnap.forEach(d => { relMap[d.id] = d.data(); });
+        state.releases = relMap;
 
         const tgtList = [];
-        targetsSnap.forEach(d => tgtList.push({ id: d.id, ...d.data() }));
+        tgtSnap.forEach(d => tgtList.push({ id: d.id, ...d.data() }));
         state.targets = tgtList;
 
-        saveLocalBackup(true);
-        render();
+        saveLocalBackup();
+        if (state.user && !hasAnyOpenModal()) render();
       } catch (err) {
-        console.error("Master fetch error:", err);
-        if (fallbackTimer) clearTimeout(fallbackTimer);
-        state.operatorsLoading = false;
-        state.dbError = err.message;
-        render();
+        const okRest = await fetchOperatorsRestFallback();
+        if (!okRest) handleSnapshotError("master", err);
       }
     }
 
     async function refreshMasterData() {
-      await fetchMasterCollectionsOnce(null, true);
+      await fetchMasterCollectionsOnce();
       showToast("Data master disegarkan dari server", "success");
     }
 
-    // Jeda otomatis real-time listener jika layar HP terkunci/disembunyikan > 15 menit
+    // Jeda koneksi real-time otomatis saat layar HP dimatikan / pindah aplikasi
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
-        hiddenSinceTimestamp = Date.now();
-      } else {
-        const hiddenDuration = hiddenSinceTimestamp ? (Date.now() - hiddenSinceTimestamp) : 0;
-        hiddenSinceTimestamp = 0;
-        if (hiddenDuration > 15 * 60 * 1000) {
-          stopWindowedListeners();
-        }
-        if (state.user) {
-          subscribeWindowedCollections(false);
+        hiddenAtTimestamp = Date.now();
+        stopWindowedListeners();
+      } else if (db && fb) {
+        subscribeWindowedCollections(true);
+        if (hiddenAtTimestamp && Date.now() - hiddenAtTimestamp > 5 * 60 * 1000) {
+          fetchMasterCollectionsOnce();
         }
       }
     });
-
-    async function fetchOperatorsRestFallback() {
-      try {
-        const url = `https://firestore.googleapis.com/v1/projects/${CUSTOM_FIREBASE_CONFIG.projectId}/databases/(default)/documents/operators?pageSize=300&key=${CUSTOM_FIREBASE_CONFIG.apiKey}`;
-        const res = await fetch(url);
-        if (!res.ok) return;
-        const json = await res.json();
-        if (!Array.isArray(json.documents)) return;
-        const parsed = json.documents.map(doc => {
-          const docId = String(doc.name || "").split("/").pop();
-          const f = doc.fields || {};
-          const getStr = (k) => (f[k] && f[k].stringValue !== undefined) ? f[k].stringValue : "";
-          return normalizeOperatorRecord(docId, {
-            id: getStr("id") || docId,
-            name: getStr("name") || getStr("nama"),
-            nickname: getStr("nickname") || getStr("panggilan"),
-            role: getStr("role") || getStr("jabatan"),
-            group: getStr("group") || getStr("grup"),
-            pin: getStr("pin")
-          });
-        });
-        if (parsed.length > 0 && state.operatorsLoading) {
-          state.operators = mergeWithDefaultSeeds(parsed);
-          state.operatorsLoading = false;
-          saveLocalBackup();
-          render();
-        }
-      } catch (_) {}
-    }
 
     async function initFirebase() {
       const fallbackTimer = setTimeout(() => {
         if (state.operatorsLoading) {
           fetchOperatorsRestFallback();
         }
-      }, 6000);
+      }, 2500);
 
       try {
+        const FB_BASE = "https://www.gstatic.com/firebasejs/10.12.2/";
         const [appMod, authMod, fsMod] = await Promise.all([
-          import("https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js"),
-          import("https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js"),
-          import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js")
+          import(FB_BASE + "firebase-app.js"),
+          import(FB_BASE + "firebase-auth.js"),
+          import(FB_BASE + "firebase-firestore.js")
         ]);
-        fb = { ...appMod, ...authMod, ...fsMod };
+        const { initializeApp } = appMod;
+        const { getAuth, signInAnonymously } = authMod;
+        const { getFirestore } = fsMod;
+        fb = {
+          collection: fsMod.collection,
+          doc: fsMod.doc,
+          setDoc: fsMod.setDoc,
+          deleteDoc: fsMod.deleteDoc,
+          getDocs: fsMod.getDocs,
+          onSnapshot: fsMod.onSnapshot,
+          query: fsMod.query,
+          where: fsMod.where,
+          writeBatch: fsMod.writeBatch
+        };
 
-        const app = fb.initializeApp(CUSTOM_FIREBASE_CONFIG);
-        const auth = fb.getAuth(app);
-
-        // Aktifkan cache lokal persisten (IndexedDB) agar refresh/buka ulang tidak memakan kuota reads
+        const app = initializeApp(CUSTOM_FIREBASE_CONFIG);
+        const auth = getAuth(app);
         try {
-          db = fsMod.initializeFirestore(app, {
-            localCache: fsMod.persistentLocalCache({
-              tabManager: fsMod.persistentMultipleTabManager()
-            })
-          });
-        } catch (cacheErr) {
-          console.warn("Persistent cache fallback ke memory:", cacheErr);
-          db = fsMod.getFirestore(app);
+          await signInAnonymously(auth);
+        } catch (authErr) {
+          console.warn("Anonymous auth dilewati:", authErr);
         }
+        db = getFirestore(app);
+        state.dbConnected = true;
+        state.dbError = "";
 
-        await fb.signInAnonymously(auth);
-        await fetchMasterCollectionsOnce(fallbackTimer, false);
-        if (state.user) {
-          subscribeWindowedCollections(true);
-        }
+        await fetchMasterCollectionsOnce(fallbackTimer);
+        subscribeWindowedCollections(true);
       } catch (err) {
-        console.error("Firebase init failed:", err);
+        console.error("Init Firebase gagal:", err);
         clearTimeout(fallbackTimer);
         await fetchOperatorsRestFallback();
-        state.operatorsLoading = false;
-        state.dbError = err.message;
-        render();
       }
     }
 
-    // --- JALANKAN APLIKASI ---
+    setInterval(() => {
+      const el = document.getElementById("liveClock");
+      if (el) el.textContent = formatLiveDateTime();
+    }, 1000);
+
+    // Ekspor seluruh fungsi event handler ke window
+    window.switchTab = switchTab;
+    window.setFilter = setFilter;
+    window.setRekapPeriodMode = setRekapPeriodMode;
+    window.toggleRekapWeekDayFilter = toggleRekapWeekDayFilter;
+    window.stepRekapPeriod = stepRekapPeriod;
+    window.openOutputModalFromRekap = openOutputModalFromRekap;
+    window.setRekapBrandFilter = setRekapBrandFilter;
+    window.setRekapItemFilter = setRekapItemFilter;
+    window.toggleRekapOpen = toggleRekapOpen;
+    window.toggleRekapShowDays = toggleRekapShowDays;
+    window.handleRekapSearchInput = handleRekapSearchInput;
+    window.openCalendarModal = openCalendarModal;
+    window.closeCalendarModal = closeCalendarModal;
+    window.stepCalendarMonth = stepCalendarMonth;
+    window.selectCalendarDate = selectCalendarDate;
+    window.setLoginGroupFilter = setLoginGroupFilter;
+    window.handleLoginNameInput = handleLoginNameInput;
+    window.handleLoginPinInput = handleLoginPinInput;
+    window.selectLoginUser = selectLoginUser;
+    window.submitLogin = submitLogin;
+    window.logoutUser = logoutUser;
+    window.setDate = setDate;
+    window.stepDate = stepDate;
+    window.setDivision = setDivision;
+    window.openCellModal = openCellModal;
+    window.closeCellModal = closeCellModal;
+    window.clearCellMoveInfo = clearCellMoveInfo;
+    window.setCellAssemblyFilter = setCellAssemblyFilter;
+    window.handleCellUnifiedItemInput = handleCellUnifiedItemInput;
+    window.selectCellMasterItem = selectCellMasterItem;
+    window.registerNewMasterItemFromCell = registerNewMasterItemFromCell;
+    window.copyPreviousColumnCell = copyPreviousColumnCell;
+    window.applyQuickTag = applyQuickTag;
+    window.setCellStatusSwitch = setCellStatusSwitch;
+    window.saveCellSchedule = saveCellSchedule;
+    window.clearCellSchedule = clearCellSchedule;
+    window.openSetupModal = openSetupModal;
+    window.addExtraCasingRowDownward = addExtraCasingRowDownward;
+    window.addCasingModalRow = addCasingModalRow;
+    window.removeCasingModalRow = removeCasingModalRow;
+    window.updateCasingModalRow = updateCasingModalRow;
+    window.selectCasingSuggestion = selectCasingSuggestion;
+    window.closeSetupModal = closeSetupModal;
+    window.clearMachineSetup = clearMachineSetup;
+    window.saveMachineSetup = saveMachineSetup;
+    window.releaseCurrentSchedule = releaseCurrentSchedule;
+    window.clearDayDivisionSchedule = clearDayDivisionSchedule;
+    window.executeClearDayDivisionSchedule = executeClearDayDivisionSchedule;
+    window.closeConfirmModal = closeConfirmModal;
+    window.openMoveMachineModal = openMoveMachineModal;
+    window.switchFromOutputToMoveMachine = switchFromOutputToMoveMachine;
+    window.closeMoveMachineModal = closeMoveMachineModal;
+    window.handleMoveTargetDivChange = handleMoveTargetDivChange;
+    window.handleMoveTargetUnitChange = handleMoveTargetUnitChange;
+    window.setMoveAssemblyFilter = setMoveAssemblyFilter;
+    window.handleMoveUnifiedItemInput = handleMoveUnifiedItemInput;
+    window.selectMoveMasterItem = selectMoveMasterItem;
+    window.selectMoveReasonTag = selectMoveReasonTag;
+    window.saveMoveMachine = saveMoveMachine;
+    window.scrollToOperatorUnitRow = scrollToOperatorUnitRow;
+    window.openOutputModal = openOutputModal;
+    window.addOutputEntryRow = addOutputEntryRow;
+    window.removeOutputEntryRow = removeOutputEntryRow;
+    window.discardOutputDraft = discardOutputDraft;
+    window.saveOutputDraft = saveOutputDraft;
+    window.openEditLogModal = openEditLogModal;
+    window.closeOutputModal = closeOutputModal;
+    window.setOutputAssemblyFilter = setOutputAssemblyFilter;
+    window.handleOutputUnifiedItemInput = handleOutputUnifiedItemInput;
+    window.selectOutputMasterItem = selectOutputMasterItem;
+    window.registerAndSelectOutputItem = registerAndSelectOutputItem;
+    window.handleOutputModalDivChange = handleOutputModalDivChange;
+    window.handleOutputModalShiftChange = handleOutputModalShiftChange;
+    window.handleOutputModalUnitChange = handleOutputModalUnitChange;
+    window.toggleOutputRejectTag = toggleOutputRejectTag;
+    window.saveOutputLog = saveOutputLog;
+    window.deleteOutputLog = deleteOutputLog;
+    window.executeDeleteOutputLog = executeDeleteOutputLog;
+    window.exportRekapCSV = exportRekapCSV;
+    window.toggleMasterGroupDropdown = toggleMasterGroupDropdown;
+    window.handleMasterSearchInput = handleMasterSearchInput;
+    window.addOperator = addOperator;
+    window.openEditOpModal = openEditOpModal;
+    window.closeEditOpModal = closeEditOpModal;
+    window.saveEditOperator = saveEditOperator;
+    window.deleteOperator = deleteOperator;
+    window.executeDeleteOperator = executeDeleteOperator;
+    window.setTargetAssemblyDiv = setTargetAssemblyDiv;
+    window.setTargetProdDiv = setTargetProdDiv;
+    window.handleTargetSearchInput = handleTargetSearchInput;
+    window.addTarget = addTarget;
+    window.openEditTargetModal = openEditTargetModal;
+    window.closeEditTargetModal = closeEditTargetModal;
+    window.saveEditTarget = saveEditTarget;
+    window.deleteTarget = deleteTarget;
+    window.executeDeleteTarget = executeDeleteTarget;
+    window.refreshMasterData = refreshMasterData;
+    window.state = state;
+
     render();
     initFirebase();
-
-    setInterval(() => {
-      const clockEl = document.getElementById("liveClock");
-      if (clockEl) clockEl.textContent = formatLiveDateTime();
-    }, 1000);
   </script>
 </body>
 </html>
