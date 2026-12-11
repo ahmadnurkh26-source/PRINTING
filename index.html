@@ -3462,9 +3462,115 @@
     }
 
     // --- HALAMAN REKAP HASIL PRODUKSI (PERIODE PER 1 MINGGU & HARIAN) ---
+    function parseLogMove(note) {
+      const m = String(note || "").trim().match(/^Pindah dari\s+([^(•]+?)(?:\s*\(([^)]+)\))?(?:\s*•\s*(.*))?$/i);
+      return m ? { from: m[1].trim(), reason: (m[2] || "").trim(), rest: (m[3] || "").trim() } : null;
+    }
+
+    // --- RIWAYAT OPERATOR: semua divisi sekaligus, hanya setoran miliknya sendiri ---
+    function renderOperatorHistoryRow(l, u) {
+      const mv = parseLogMove(l.note);
+      const noteText = mv ? [mv.reason, mv.rest].filter(Boolean).join(" • ") : String(l.note || "").trim();
+      const brand = resolveLogBrand(l);
+      const divLabel = { "Sablon": "Sablon", "Cat Semprot": "Semprot", "ROTARI": "Rotari" }[l.division] || l.division;
+      return `
+        <div class="px-3.5 py-2.5 flex items-start justify-between gap-2">
+          <div class="min-w-0 space-y-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9.5px] font-extrabold">${esc(divLabel)}</span>
+              <span class="px-1.5 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[9.5px] font-extrabold">${esc(l.shift)}</span>
+              <span class="text-xs font-extrabold text-slate-800">${esc(getLogUnitName(l))}</span>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${brand && brand !== "LAINNYA" ? getAssemblyDivBadge(brand, "sm") : ""}
+              <span class="text-sm font-black text-slate-900 uppercase break-words">${esc(l.item || "-")}</span>
+            </div>
+            ${mv ? `<div><span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-extrabold">⇄ dari ${esc(mv.from)}</span></div>` : ""}
+            ${l.rejectType ? `<div class="text-[10.5px] font-bold text-rose-600">Reject: ${esc(l.rejectType)}</div>` : ""}
+            ${noteText ? `<div class="text-[11px] text-slate-500">Ket: ${esc(noteText)}</div>` : ""}
+          </div>
+          <div class="flex flex-col items-end gap-1 shrink-0">
+            <div class="text-sm font-black text-emerald-600">${Number(l.ok || 0).toLocaleString("id-ID")} OK</div>
+            <div class="text-[11px] font-bold text-rose-500">${Number(l.ng || 0).toLocaleString("id-ID")} NG</div>
+            ${canOperatorEditLog(l, u) ? `<button type="button" onclick="openEditLogModal('${escJsAttr(l.id)}')" class="mt-0.5 px-2.5 py-1 rounded-lg bg-sky-50 text-[#0095f6] text-[10.5px] font-extrabold">Edit</button>` : ""}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderOperatorHistory() {
+      const u = state.user;
+      const isWeekly = state.rekapPeriodMode === "weekly";
+      const weekInfo = getWeekPeriodInfo(state.date);
+      const today = getLocalTodayStr();
+      const mine = state.logs
+        .filter(l => sameId(l.operatorId, u.id) && (isWeekly ? (l.date >= weekInfo.startDate && l.date <= weekInfo.endDate) : l.date === state.date))
+        .sort((a, b) => a.date === b.date ? Number(b.createdAt || 0) - Number(a.createdAt || 0) : (a.date < b.date ? 1 : -1));
+      const totalOk = mine.reduce((s, l) => s + Number(l.ok || 0), 0);
+      const totalNg = mine.reduce((s, l) => s + Number(l.ng || 0), 0);
+      const rejectPct = (totalOk + totalNg) > 0 ? Math.round((totalNg / (totalOk + totalNg)) * 1000) / 10 : 0;
+      const divLabels = { "Sablon": "Sablon", "Cat Semprot": "Semprot", "ROTARI": "Rotari" };
+      const byDiv = Object.keys(divLabels)
+        .map(d => ({ label: divLabels[d], ok: mine.filter(l => l.division === d).reduce((s, l) => s + Number(l.ok || 0), 0), n: mine.filter(l => l.division === d).length }))
+        .filter(x => x.n > 0);
+      const dates = [...new Set(mine.map(l => l.date))];
+      const periodLabel = isWeekly ? weekInfo.rangeLabel : formatShortIndoDate(state.date);
+      const isCurrent = isWeekly ? (today >= weekInfo.startDate && today <= weekInfo.endDate) : state.date === today;
+
+      return `
+        <div class="space-y-3">
+          <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 p-2.5 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <button type="button" onclick="stepRekapPeriod(-1)" class="w-10 h-10 rounded-xl ig-btn-secondary font-black">◀</button>
+              <div class="text-center">
+                <div class="text-sm font-black text-slate-900">${esc(periodLabel)}</div>
+                ${isCurrent ? `<div class="text-[11px] font-bold text-[#0095f6]">${isWeekly ? "Minggu ini" : "Hari ini"}</div>` : `<button type="button" onclick="setDate('${today}')" class="mt-0.5 px-2.5 py-0.5 rounded-full bg-sky-50 text-[#0095f6] text-[10px] font-extrabold">Ke hari ini</button>`}
+              </div>
+              <button type="button" onclick="stepRekapPeriod(1)" class="w-10 h-10 rounded-xl ig-btn-secondary font-black">▶</button>
+            </div>
+            <div class="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#efefef]">
+              <button type="button" onclick="setRekapPeriodMode('daily')" class="py-2 rounded-xl text-xs font-extrabold ${!isWeekly ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">Hari</button>
+              <button type="button" onclick="setRekapPeriodMode('weekly')" class="py-2 rounded-xl text-xs font-extrabold ${isWeekly ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">Minggu</button>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 p-3 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-[11px] font-bold text-slate-500">Riwayat Saya • semua divisi</div>
+                <div class="text-lg font-black text-slate-900 leading-tight">${totalOk.toLocaleString("id-ID")} <span class="text-xs font-bold text-emerald-600">OK</span></div>
+                <div class="text-[11px] font-semibold text-slate-500">${totalNg.toLocaleString("id-ID")} NG (${rejectPct}%) • ${mine.length} setoran</div>
+              </div>
+              <button type="button" onclick="openOutputModalFromRekap()" class="px-3 py-2 rounded-xl ig-btn-primary text-xs font-extrabold shrink-0">+ Input</button>
+            </div>
+            ${byDiv.length > 0 ? `
+              <div class="flex gap-1.5 flex-wrap">
+                ${byDiv.map(x => `<span class="px-2 py-1 rounded-full bg-slate-100 text-slate-700 text-[10.5px] font-extrabold">${x.label} ${x.ok.toLocaleString("id-ID")} OK</span>`).join("")}
+              </div>` : ""}
+          </div>
+
+          ${mine.length === 0 ? `
+            <div class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-1">
+              <div class="text-2xl">📝</div>
+              <div class="text-sm font-extrabold text-slate-800">Belum ada setoran</div>
+              <div class="text-xs font-medium text-slate-500">Setoran yang kamu input pada periode ini akan muncul di sini.</div>
+            </div>
+          ` : dates.map(d => `
+            <section class="space-y-1.5">
+              <div class="px-1 text-[11px] font-black text-slate-500 uppercase tracking-wide">${formatShortIndoDate(d)}</div>
+              <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 divide-y divide-slate-100 overflow-hidden">
+                ${mine.filter(l => l.date === d).map(l => renderOperatorHistoryRow(l, u)).join("")}
+              </div>
+            </section>
+          `).join("")}
+        </div>
+      `;
+    }
+
     function renderRekap() {
       const u = state.user;
       const isOperator = u.role === "Operator";
+      if (isOperator) return renderOperatorHistory();
       const isWeekly = state.rekapPeriodMode === "weekly";
       const weekInfo = getWeekPeriodInfo(state.date);
       const todayStr = getLocalTodayStr();
