@@ -650,6 +650,7 @@
       const stepDays = state.rekapPeriodMode === "weekly" ? delta * 7 : delta;
       state.date = shiftDateStr(state.date, stepDays);
       state.rekapWeekDayFilter = "ALL";
+      ensureDateInSyncWindow();
       render();
     }
 
@@ -681,6 +682,29 @@
     function setRekapItemFilter(item) {
       state.rekapItemFilter = item;
       render();
+    }
+
+    function toggleRekapOpen(key) {
+      state.rekapOpen = state.rekapOpen === key ? "" : key;
+      render();
+    }
+
+    function toggleRekapShowDays() {
+      state.rekapShowDays = !state.rekapShowDays;
+      render();
+    }
+
+    function handleRekapSearchInput(val) {
+      state.rekapSearch = val;
+      render();
+      setTimeout(() => {
+        const el = document.getElementById("rekapSearchInput");
+        if (el) {
+          el.focus();
+          const len = el.value.length;
+          try { el.setSelectionRange(len, len); } catch (_) {}
+        }
+      }, 0);
     }
 
     // --- KALENDER 1 BULAN ---
@@ -1177,6 +1201,7 @@
       state.date = newDate;
       state.rekapWeekDayFilter = "ALL";
       state.operatorManualDivOverride = false;
+      ensureDateInSyncWindow();
       if (state.user && state.user.role === "Operator") {
         autoFocusOperatorDivision(true);
       }
@@ -1187,6 +1212,7 @@
       state.date = shiftDateStr(state.date, delta);
       state.rekapWeekDayFilter = "ALL";
       state.operatorManualDivOverride = false;
+      ensureDateInSyncWindow();
       if (state.user && state.user.role === "Operator") {
         autoFocusOperatorDivision(true);
       }
@@ -1613,6 +1639,7 @@
     async function releaseCurrentSchedule() {
       if (!canEditSchedule()) return;
       const shifts = ["PAGI", "SIANG", "MALAM"];
+      const batchOps = [];
       for (const sh of shifts) {
         const relId = getReleaseDocId(state.date, state.division, sh);
         const payload = {
@@ -1624,9 +1651,10 @@
           updatedAt: Date.now()
         };
         state.releases[relId] = payload;
-        await persistDoc("releases", relId, payload);
+        batchOps.push({ col: "releases", id: relId, payload });
       }
       render();
+      await persistBatchOps(batchOps);
       showToast(`Jadwal ${state.division} (${formatShortIndoDate(state.date)}) dirilis`, "success");
     }
 
@@ -1666,11 +1694,13 @@
         return sc && sc.date === state.date && sc.division === state.division;
       });
       state.confirmModal = null;
+      const batchOps = [];
       for (const k of toDelete) {
         delete state.schedules[k];
-        await removeDocFromDb("schedules", k);
+        batchOps.push({ type: "delete", col: "schedules", id: k });
       }
       render();
+      await persistBatchOps(batchOps);
       showToast(`${toDelete.length} sel jadwal dikosongkan`);
     }
 
@@ -1863,7 +1893,6 @@
       };
 
       state.schedules[toDocId] = toPayload;
-      await persistDoc("schedules", toDocId, toPayload);
 
       const fromDocId = getScheduleDocId(state.date, m.fromDivision, m.shift, m.fromUnitId);
       const existingFromSc = state.schedules[fromDocId];
@@ -1879,13 +1908,14 @@
         movedAt: nowTs
       };
 
+      let fromPayload;
       if (existingFromSc) {
         const isMovingOperatorOnOrigin = !existingFromSc.operatorId || sameId(existingFromSc.operatorId, state.user.id);
         const baseCleanNote = getScheduleMoveDisplay(existingFromSc).cleanNote;
         const updatedFromNote = baseCleanNote && !baseCleanNote.includes(fromTag)
           ? `${baseCleanNote} • ${fromTag}`
           : fromTag;
-        const fromPayload = {
+        fromPayload = {
           ...existingFromSc,
           operatorId: isMovingOperatorOnOrigin ? "" : existingFromSc.operatorId,
           operatorNameRaw: isMovingOperatorOnOrigin ? "" : existingFromSc.operatorNameRaw,
@@ -1894,12 +1924,10 @@
           source: "web",
           updatedAt: nowTs
         };
-        state.schedules[fromDocId] = fromPayload;
-        await persistDoc("schedules", fromDocId, fromPayload);
       } else {
         const fromMachines = getMachinesForDivision(m.fromDivision);
         const fromUnitObj = fromMachines.find(u => u.id === m.fromUnitId) || { id: m.fromUnitId, name: m.fromUnitShort };
-        const fromPayload = {
+        fromPayload = {
           date: state.date,
           division: m.fromDivision,
           shift: m.shift,
@@ -1919,13 +1947,16 @@
           source: "web",
           updatedAt: nowTs
         };
-        state.schedules[fromDocId] = fromPayload;
-        await persistDoc("schedules", fromDocId, fromPayload);
       }
+      state.schedules[fromDocId] = fromPayload;
 
       state.division = m.toDivision;
       state.moveMachineModal = null;
       render();
+      await persistBatchOps([
+        { col: "schedules", id: toDocId, payload: toPayload },
+        { col: "schedules", id: fromDocId, payload: fromPayload }
+      ]);
       showToast(`Pindah ke ${toUnit.shortCode || toUnit.name} dicatat di jadwal`, "success");
     }
 
@@ -2478,9 +2509,7 @@
       state.inputModal = null;
       render();
 
-      for (const item of toPersist) {
-        await persistDoc("logs", item.logId, item.logObj);
-      }
+      await persistBatchOps(toPersist.map(item => ({ col: "logs", id: item.logId, payload: item.logObj })));
       showToast(
         isEdit
           ? "Laporan berhasil dikoreksi"
@@ -3246,48 +3275,6 @@
       ));
     }
 
-    function renderOperatorGlobalCell(unit, myShift, u, uNameLower) {
-      const sc = state.schedules[getScheduleDocId(state.date, state.division, myShift, unit.id)];
-      const opObj = sc && sc.operatorId ? state.operators.find(o => sameId(o.id, sc.operatorId)) : null;
-      const opName = opObj ? opObj.name : (sc && sc.operatorNameRaw ? sc.operatorNameRaw : "");
-      const isMe = isMyScheduleCell(sc, u, uNameLower);
-      const off = sc && sc.status === "OFF";
-      const moveInfo = getScheduleMoveDisplay(sc);
-      const hasInfo = sc && (sc.item || sc.instruction || moveInfo.cleanNote || moveInfo.movedIn);
-      const showInstr = sc && sc.instruction && sc.instruction.toUpperCase() !== "SETUP";
-
-      return `
-        <div id="op-unit-row-${esc(unit.id)}"
-          class="rounded-2xl border p-2.5 flex flex-col gap-1.5 min-h-[108px] ${isMe ? 'bg-sky-50 border-[#0095f6] ring-1 ring-[#0095f6]' : 'bg-white border-slate-200'} ${off ? 'opacity-60' : ''}">
-          <div class="flex items-center justify-between gap-1 flex-wrap">
-            <span class="px-2 py-0.5 rounded-lg text-[11px] font-black ${isMe ? 'bg-[#0095f6] text-white' : 'bg-slate-100 text-slate-700'}">${esc(unit.shortCode)}</span>
-            ${isMe
-              ? '<span class="text-[10px] font-black text-[#0095f6]">ANDA</span>'
-              : (moveInfo.movedIn
-                  ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-black">⇄ Dari ${esc(moveInfo.movedIn.fromUnitShort)}</span>`
-                  : (isScheduleSetup(sc) ? '<span class="px-1.5 py-0.5 rounded bg-purple-600 text-white text-[9px] font-black">SETUP</span>' : ""))}
-          </div>
-          ${state.division === "ROTARI" ? `<div class="text-[10.5px] font-bold text-slate-500 leading-tight">${esc(unit.name)}</div>` : ""}
-          <div class="flex-1">
-            ${off ? '<div class="text-xs font-extrabold text-slate-400">OFF</div>' : hasInfo ? `
-              ${sc.assemblyDiv ? `<div class="mb-0.5">${getAssemblyDivBadge(sc.assemblyDiv, "sm")}</div>` : ""}
-              ${sc.item ? `<div class="text-xs font-black text-slate-900 uppercase leading-tight break-words line-clamp-2">${esc(sc.item)}</div>` : ""}
-              ${showInstr ? `<div class="mt-0.5 text-[10.5px] font-extrabold text-rose-600 leading-tight line-clamp-1">${esc(sc.instruction)}</div>` : ""}
-              ${moveInfo.movedIn && moveInfo.movedIn.reason ? `<div class="text-[10px] font-bold text-amber-700 leading-tight line-clamp-1">${esc(moveInfo.movedIn.reason)}</div>` : ""}
-              ${moveInfo.cleanNote ? `<div class="text-[10px] font-semibold text-slate-500 leading-tight line-clamp-1">${esc(moveInfo.cleanNote)}</div>` : ""}
-            ` : '<div class="text-xs text-slate-300">Belum diisi</div>'}
-          </div>
-          <div class="pt-1 border-t border-slate-100 text-[11px] font-bold truncate ${isMe ? 'text-[#0095f6]' : (opName ? 'text-slate-700' : (moveInfo.movedOut ? 'text-amber-700' : 'text-slate-300'))}">
-            ${opName
-              ? `👤 ${esc(opName)}`
-              : (moveInfo.movedOut
-                  ? `⇄ ${esc(moveInfo.movedOut.operatorName || "Op")} → ${esc(moveInfo.movedOut.toUnitShort)}`
-                  : "Operator belum dipilih")}
-          </div>
-        </div>
-      `;
-    }
-
     function renderOperatorTaskCard(sc, myLogs) {
       const unitObj = getMachinesForDivision(sc.division).find(x => x.id === sc.unitId) || {};
       const setupFlag = isScheduleSetup(sc);
@@ -3340,17 +3327,17 @@
       const sc = state.schedules[getScheduleDocId(state.date, state.division, myShift, unit.id)];
       const opObj = sc && sc.operatorId ? state.operators.find(o => sameId(o.id, sc.operatorId)) : null;
       const opName = opObj ? opObj.name : (sc && sc.operatorNameRaw ? sc.operatorNameRaw : "");
-      const fullName = String(opName || "").trim();
+      const firstName = String(opName || "").trim().split(/\s+/)[0];
       const isMe = isMyScheduleCell(sc, u, uNameLower);
       const off = sc && sc.status === "OFF";
       const setup = isScheduleSetup(sc);
       return `
         <div id="op-unit-row-${esc(unit.id)}"
           class="rounded-lg border px-1.5 py-1 ${isMe ? 'bg-sky-50 border-[#0095f6] ring-1 ring-[#0095f6]' : 'bg-white border-slate-200'} ${off ? 'opacity-60' : ''}">
-          <div class="flex items-center">
+          <div class="flex items-center justify-between gap-1">
             <span class="px-1.5 rounded-md text-[10px] font-black leading-[16px] shrink-0 ${isMe ? 'bg-[#0095f6] text-white' : (setup ? 'bg-purple-600 text-white' : 'bg-slate-100 text-slate-700')}">${esc(unit.shortCode)}</span>
+            <span class="text-[9.5px] font-bold truncate ${isMe ? 'text-[#0095f6]' : (firstName ? 'text-slate-600' : 'text-slate-300')}">${firstName ? esc(firstName) : "—"}</span>
           </div>
-          <div class="text-[10px] font-bold leading-tight break-words line-clamp-2 mt-0.5 ${isMe ? 'text-[#0095f6]' : (fullName ? 'text-slate-600' : 'text-slate-300')}">${fullName ? esc(fullName) : "—"}</div>
           ${off
             ? '<div class="text-[10px] font-extrabold text-slate-400 leading-tight mt-0.5">OFF</div>'
             : (sc && sc.item)
@@ -3475,167 +3462,9 @@
     }
 
     // --- HALAMAN REKAP HASIL PRODUKSI (PERIODE PER 1 MINGGU & HARIAN) ---
-    // --- HELPER TAMPILAN REKAP (Per Item / Per Operator) ---
-    function parseLogMove(note) {
-      const m = String(note || "").trim().match(/^Pindah dari\s+([^(•]+?)(?:\s*\(([^)]+)\))?(?:\s*•\s*(.*))?$/i);
-      return m ? { from: m[1].trim(), reason: (m[2] || "").trim(), rest: (m[3] || "").trim() } : null;
-    }
-
-    function toggleRekapRow(key) {
-      state.rekapOpen = state.rekapOpen === key ? "" : key;
-      render();
-    }
-
-    function toggleRekapDays() {
-      state.rekapShowDays = !state.rekapShowDays;
-      render();
-    }
-
-    function setRekapSearch(v) {
-      state.rekapSearch = String(v || "");
-      render();
-      const el = document.getElementById("rekapSearchInput");
-      if (el) {
-        el.focus();
-        try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {}
-      }
-    }
-
-    function renderRekapLogRow(l, ctx) {
-      const mv = parseLogMove(l.note);
-      const noteText = mv ? [mv.reason, mv.rest].filter(Boolean).join(" • ") : String(l.note || "").trim();
-      const canEdit = !ctx.isOperator || canOperatorEditLog(l, ctx.u);
-      return `
-        <div class="px-3.5 py-2 flex items-start justify-between gap-2 text-xs">
-          <div class="min-w-0 space-y-0.5">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              ${ctx.isWeekly ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9.5px] font-extrabold">${formatShortIndoDate(l.date)}</span>` : ""}
-              <span class="px-1.5 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[9.5px] font-extrabold">${esc(l.shift)}</span>
-              <span class="font-extrabold text-slate-800">${esc(getLogUnitName(l))}</span>
-            </div>
-            <div class="font-bold text-slate-700 ${ctx.byOperator ? 'uppercase' : ''}">${esc(ctx.byOperator ? (l.item || "-") : (l.operatorName || l.operatorId || "-"))}</div>
-            ${mv ? `<div><span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-extrabold">⇄ dari ${esc(mv.from)}</span></div>` : ""}
-            ${l.rejectType ? `<div class="text-[10px] font-bold text-rose-600">Reject: ${esc(l.rejectType)}</div>` : ""}
-            ${noteText ? `<div class="text-[10.5px] text-slate-500">Ket: ${esc(noteText)}</div>` : ""}
-            ${l.editedBy ? `<div class="text-[9.5px] text-amber-600 font-bold">Dikoreksi oleh: ${esc(l.editedBy)}</div>` : ""}
-          </div>
-          <div class="flex flex-col items-end gap-1 shrink-0">
-            <div class="font-black text-emerald-600">${Number(l.ok || 0).toLocaleString("id-ID")} OK</div>
-            <div class="text-[10px] font-bold text-rose-500">${Number(l.ng || 0).toLocaleString("id-ID")} NG</div>
-            ${canEdit ? `
-              <div class="flex items-center gap-1 mt-0.5">
-                <button type="button" onclick="openEditLogModal('${escJsAttr(l.id)}')" class="px-2 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[10px] font-extrabold">Edit</button>
-                ${!ctx.isOperator ? `<button type="button" onclick="deleteOutputLog('${escJsAttr(l.id)}')" class="px-2 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-extrabold">Hapus</button>` : ""}
-              </div>` : ""}
-          </div>
-        </div>
-      `;
-    }
-
-    // --- RIWAYAT OPERATOR: semua divisi sekaligus, hanya setoran miliknya sendiri ---
-    function renderOperatorHistoryRow(l, u) {
-      const mv = parseLogMove(l.note);
-      const noteText = mv ? [mv.reason, mv.rest].filter(Boolean).join(" • ") : String(l.note || "").trim();
-      const brand = resolveLogBrand(l);
-      const divLabel = { "Sablon": "Sablon", "Cat Semprot": "Semprot", "ROTARI": "Rotari" }[l.division] || l.division;
-      return `
-        <div class="px-3.5 py-2.5 flex items-start justify-between gap-2">
-          <div class="min-w-0 space-y-1">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9.5px] font-extrabold">${esc(divLabel)}</span>
-              <span class="px-1.5 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[9.5px] font-extrabold">${esc(l.shift)}</span>
-              <span class="text-xs font-extrabold text-slate-800">${esc(getLogUnitName(l))}</span>
-            </div>
-            <div class="flex items-center gap-1.5 flex-wrap">
-              ${brand && brand !== "LAINNYA" ? getAssemblyDivBadge(brand, "sm") : ""}
-              <span class="text-sm font-black text-slate-900 uppercase break-words">${esc(l.item || "-")}</span>
-            </div>
-            ${mv ? `<div><span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-extrabold">⇄ dari ${esc(mv.from)}</span></div>` : ""}
-            ${l.rejectType ? `<div class="text-[10.5px] font-bold text-rose-600">Reject: ${esc(l.rejectType)}</div>` : ""}
-            ${noteText ? `<div class="text-[11px] text-slate-500">Ket: ${esc(noteText)}</div>` : ""}
-          </div>
-          <div class="flex flex-col items-end gap-1 shrink-0">
-            <div class="text-sm font-black text-emerald-600">${Number(l.ok || 0).toLocaleString("id-ID")} OK</div>
-            <div class="text-[11px] font-bold text-rose-500">${Number(l.ng || 0).toLocaleString("id-ID")} NG</div>
-            ${canOperatorEditLog(l, u) ? `<button type="button" onclick="openEditLogModal('${escJsAttr(l.id)}')" class="mt-0.5 px-2.5 py-1 rounded-lg bg-sky-50 text-[#0095f6] text-[10.5px] font-extrabold">Edit</button>` : ""}
-          </div>
-        </div>
-      `;
-    }
-
-    function renderOperatorHistory() {
-      const u = state.user;
-      const isWeekly = state.rekapPeriodMode === "weekly";
-      const weekInfo = getWeekPeriodInfo(state.date);
-      const today = getLocalTodayStr();
-      const mine = state.logs
-        .filter(l => sameId(l.operatorId, u.id) && (isWeekly ? (l.date >= weekInfo.startDate && l.date <= weekInfo.endDate) : l.date === state.date))
-        .sort((a, b) => a.date === b.date ? Number(b.createdAt || 0) - Number(a.createdAt || 0) : (a.date < b.date ? 1 : -1));
-      const totalOk = mine.reduce((s, l) => s + Number(l.ok || 0), 0);
-      const totalNg = mine.reduce((s, l) => s + Number(l.ng || 0), 0);
-      const rejectPct = (totalOk + totalNg) > 0 ? Math.round((totalNg / (totalOk + totalNg)) * 1000) / 10 : 0;
-      const divLabels = { "Sablon": "Sablon", "Cat Semprot": "Semprot", "ROTARI": "Rotari" };
-      const byDiv = Object.keys(divLabels)
-        .map(d => ({ label: divLabels[d], ok: mine.filter(l => l.division === d).reduce((s, l) => s + Number(l.ok || 0), 0), n: mine.filter(l => l.division === d).length }))
-        .filter(x => x.n > 0);
-      const dates = [...new Set(mine.map(l => l.date))];
-      const periodLabel = isWeekly ? weekInfo.rangeLabel : formatShortIndoDate(state.date);
-      const isCurrent = isWeekly ? (today >= weekInfo.startDate && today <= weekInfo.endDate) : state.date === today;
-
-      return `
-        <div class="space-y-3">
-          <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 p-2.5 space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <button type="button" onclick="stepRekapPeriod(-1)" class="w-10 h-10 rounded-xl ig-btn-secondary font-black">◀</button>
-              <div class="text-center">
-                <div class="text-sm font-black text-slate-900">${esc(periodLabel)}</div>
-                ${isCurrent ? `<div class="text-[11px] font-bold text-[#0095f6]">${isWeekly ? "Minggu ini" : "Hari ini"}</div>` : `<button type="button" onclick="setDate('${today}')" class="mt-0.5 px-2.5 py-0.5 rounded-full bg-sky-50 text-[#0095f6] text-[10px] font-extrabold">Ke hari ini</button>`}
-              </div>
-              <button type="button" onclick="stepRekapPeriod(1)" class="w-10 h-10 rounded-xl ig-btn-secondary font-black">▶</button>
-            </div>
-            <div class="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#efefef]">
-              <button type="button" onclick="setRekapPeriodMode('daily')" class="py-2 rounded-xl text-xs font-extrabold ${!isWeekly ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">Hari</button>
-              <button type="button" onclick="setRekapPeriodMode('weekly')" class="py-2 rounded-xl text-xs font-extrabold ${isWeekly ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">Minggu</button>
-            </div>
-          </div>
-
-          <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 p-3 space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <div class="min-w-0">
-                <div class="text-[11px] font-bold text-slate-500">Riwayat Saya • semua divisi</div>
-                <div class="text-lg font-black text-slate-900 leading-tight">${totalOk.toLocaleString("id-ID")} <span class="text-xs font-bold text-emerald-600">OK</span></div>
-                <div class="text-[11px] font-semibold text-slate-500">${totalNg.toLocaleString("id-ID")} NG (${rejectPct}%) • ${mine.length} setoran</div>
-              </div>
-              <button type="button" onclick="openOutputModalFromRekap()" class="px-3 py-2 rounded-xl ig-btn-primary text-xs font-extrabold shrink-0">+ Input</button>
-            </div>
-            ${byDiv.length > 0 ? `
-              <div class="flex gap-1.5 flex-wrap">
-                ${byDiv.map(x => `<span class="px-2 py-1 rounded-full bg-slate-100 text-slate-700 text-[10.5px] font-extrabold">${x.label} ${x.ok.toLocaleString("id-ID")} OK</span>`).join("")}
-              </div>` : ""}
-          </div>
-
-          ${mine.length === 0 ? `
-            <div class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-1">
-              <div class="text-2xl">📝</div>
-              <div class="text-sm font-extrabold text-slate-800">Belum ada setoran</div>
-              <div class="text-xs font-medium text-slate-500">Setoran yang kamu input pada periode ini akan muncul di sini.</div>
-            </div>
-          ` : dates.map(d => `
-            <section class="space-y-1.5">
-              <div class="px-1 text-[11px] font-black text-slate-500 uppercase tracking-wide">${formatShortIndoDate(d)}</div>
-              <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 divide-y divide-slate-100 overflow-hidden">
-                ${mine.filter(l => l.date === d).map(l => renderOperatorHistoryRow(l, u)).join("")}
-              </div>
-            </section>
-          `).join("")}
-        </div>
-      `;
-    }
-
     function renderRekap() {
       const u = state.user;
       const isOperator = u.role === "Operator";
-      if (isOperator) return renderOperatorHistory();
       const isWeekly = state.rekapPeriodMode === "weekly";
       const weekInfo = getWeekPeriodInfo(state.date);
       const todayStr = getLocalTodayStr();
@@ -3678,7 +3507,9 @@
         ? periodBaseLogs
         : periodBaseLogs.filter(l => l.date === activeWeekDayFilter);
 
-      // Agregasi Per Brand (ALI, KK, ST, OK, CL) & Item dari log periode + divisi aktif
+      const qSearch = String(state.rekapSearch || "").trim().toLowerCase();
+
+      // Agregasi Per Brand & Item
       const brandItemMap = new Map();
       const brandStats = {};
       ASSEMBLY_DIVISIONS.forEach(b => {
@@ -3743,15 +3574,33 @@
         ? state.rekapItemFilter
         : "ALL";
 
-      const shownBrandItems = effectiveItemFilter === "ALL"
-        ? brandFilteredItems
-        : brandFilteredItems.filter(it => it.item === effectiveItemFilter);
+      const shownBrandItems = brandFilteredItems.filter(it => {
+        if (effectiveItemFilter !== "ALL" && it.item !== effectiveItemFilter) return false;
+        if (qSearch) {
+          const matchItem = it.item.toLowerCase().includes(qSearch);
+          const matchBrand = it.brand.toLowerCase().includes(qSearch);
+          const matchOp = it.logs.some(x =>
+            String(x.operatorName || "").toLowerCase().includes(qSearch) ||
+            String(getLogUnitName(x) || "").toLowerCase().includes(qSearch)
+          );
+          if (!matchItem && !matchBrand && !matchOp) return false;
+        }
+        return true;
+      });
 
-      // Terapkan juga filter Brand & Item pada daftar log keseluruhan
       const filteredLogs = dayScopedLogs.filter(l => {
         const br = resolveLogBrand(l);
         if (state.rekapBrandFilter !== "ALL" && br !== state.rekapBrandFilter) return false;
         if (effectiveItemFilter !== "ALL" && String(l.item || "").trim().toUpperCase() !== effectiveItemFilter) return false;
+        if (qSearch) {
+          const matchAny =
+            String(l.item || "").toLowerCase().includes(qSearch) ||
+            String(l.operatorName || "").toLowerCase().includes(qSearch) ||
+            String(l.operatorId || "").toLowerCase().includes(qSearch) ||
+            String(getLogUnitName(l) || "").toLowerCase().includes(qSearch) ||
+            br.toLowerCase().includes(qSearch);
+          if (!matchAny) return false;
+        }
         return true;
       });
 
@@ -3765,6 +3614,7 @@
         const key = String(l.operatorId || l.operatorName || "UNKNOWN");
         if (!opGroupMap.has(key)) {
           opGroupMap.set(key, {
+            key: `OP_${key}`,
             operatorId: l.operatorId || "-",
             operatorName: l.operatorName || l.operatorId || "Tanpa Nama",
             group: l.group || "",
@@ -3801,13 +3651,8 @@
         })
         .sort((a, b) => b.totalOk - a.totalOk);
 
-      const activeSubTab = (!isOperator && state.rekapSubTab === "operator") ? "operator" : "item";
-      const rq = String(state.rekapSearch || "").trim().toUpperCase();
-      const viewItems = rq ? shownBrandItems.filter(it => it.item.includes(rq)) : shownBrandItems;
-      const rejectPct = (totalOk + totalNg) > 0 ? Math.round((totalNg / (totalOk + totalNg)) * 1000) / 10 : 0;
-      const brandsWithData = ASSEMBLY_DIVISIONS.filter(b => brandStats[b] && brandStats[b].itemSet.size > 0);
-      const rowCtx = { isWeekly, isOperator, u, byOperator: false };
-      const rekapChip = (on, label, active) => `<button type="button" onclick="${on}" class="px-3 py-1.5 rounded-full text-[11px] font-extrabold shrink-0 ${active ? 'bg-[#0095f6] text-white' : 'bg-white border border-slate-200 text-slate-600'}">${label}</button>`;
+      const activeSubTab = ["item", "brand", "operator", "semua"].includes(state.rekapSubTab) ? state.rekapSubTab : "item";
+      const isItemTab = activeSubTab === "item" || activeSubTab === "brand";
       const sortedChronoLogs = [...filteredLogs].sort(
         (a, b) => String(b.date || "").localeCompare(String(a.date || "")) || Number(b.createdAt || 0) - Number(a.createdAt || 0)
       );
@@ -3858,162 +3703,432 @@
             <div class="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#fafafa] border border-slate-200/70">
               <button type="button" onclick="setRekapPeriodMode('weekly')"
                 class="py-1 rounded-lg text-[11px] font-extrabold transition ${isWeekly ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
-                Minggu
+                Periode 1 Minggu
               </button>
               <button type="button" onclick="setRekapPeriodMode('daily')"
                 class="py-1 rounded-lg text-[11px] font-extrabold transition ${!isWeekly ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
-                Hari
+                Per 1 Hari
               </button>
             </div>
 
-            ${isWeekly && activeWeekDayFilter === "ALL" ? `<button type="button" onclick="toggleRekapDays()" class="w-full text-[11px] font-extrabold text-[#0095f6] py-0.5">${state.rekapShowDays ? "Sembunyikan hari ▴" : "Pilih hari ▾"}</button>` : ""}
-            ${isWeekly && (state.rekapShowDays || activeWeekDayFilter !== "ALL") ? `
-              <div class="pt-1 border-t border-slate-100 space-y-1">
+            ${isWeekly ? `
+              <div class="pt-1 border-t border-slate-100 space-y-1.5">
                 <div class="flex items-center justify-between px-0.5">
-                  <span class="text-[10px] font-bold text-slate-500">Rincian per Hari (Ketuk untuk saring 1 hari):</span>
+                  <button type="button" onclick="toggleRekapShowDays()"
+                    class="text-[10.5px] font-extrabold text-slate-600 flex items-center gap-1">
+                    <span>Rincian per Hari ${activeWeekDayFilter !== "ALL" ? `(${formatShortIndoDate(activeWeekDayFilter)})` : "(7 Hari)"}</span>
+                    <span class="text-[#0095f6]">${state.rekapShowDays || activeWeekDayFilter !== "ALL" ? "▲" : "▼"}</span>
+                  </button>
                   ${activeWeekDayFilter !== "ALL" ? `
                     <button type="button" onclick="toggleRekapWeekDayFilter('ALL')"
                       class="text-[10px] font-extrabold text-[#0095f6]">
-                      Tampilkan Semua 7 Hari
+                      Reset Hari
                     </button>
                   ` : ""}
                 </div>
-                <div class="grid grid-cols-7 gap-1">
-                  ${weekInfo.days.map(d => {
-                    const stat = dailyTotalsMap.get(d.dateStr) || { ok: 0, ng: 0, count: 0 };
-                    const isSelectedDay = activeWeekDayFilter === d.dateStr;
-                    const hasData = stat.ok > 0 || stat.ng > 0;
-                    const okCompact = stat.ok >= 1000
-                      ? `${(stat.ok / 1000).toFixed(stat.ok % 1000 === 0 ? 0 : 1)}k`
-                      : String(stat.ok);
+                ${(state.rekapShowDays || activeWeekDayFilter !== "ALL") ? `
+                  <div class="grid grid-cols-7 gap-1">
+                    ${weekInfo.days.map(d => {
+                      const stat = dailyTotalsMap.get(d.dateStr) || { ok: 0, ng: 0, count: 0 };
+                      const isSelectedDay = activeWeekDayFilter === d.dateStr;
+                      const hasData = stat.ok > 0 || stat.ng > 0;
+                      const okCompact = stat.ok >= 1000
+                        ? `${(stat.ok / 1000).toFixed(stat.ok % 1000 === 0 ? 0 : 1)}k`
+                        : String(stat.ok);
 
-                    return `
-                      <button type="button" onclick="toggleRekapWeekDayFilter('${d.dateStr}')"
-                        class="py-1.5 px-0.5 rounded-xl border text-center transition ${
-                          isSelectedDay
-                            ? 'bg-[#0095f6] border-[#0095f6] text-white'
-                            : d.isToday
-                              ? 'bg-sky-50/80 border-sky-300 text-slate-900'
-                              : hasData
-                                ? 'bg-white border-slate-200 text-slate-900'
-                                : 'bg-[#fafafa] border-transparent text-slate-400'
-                        }">
-                        <div class="text-[9px] font-extrabold leading-tight ${isSelectedDay ? 'text-sky-100' : (d.isSunday ? 'text-rose-500' : 'text-slate-500')}">${d.dayShort}</div>
-                        <div class="text-[11px] font-black leading-tight">${d.dayNum}</div>
-                        <div class="text-[8.5px] font-extrabold leading-tight mt-0.5 truncate ${
-                          isSelectedDay ? 'text-white' : (hasData ? 'text-emerald-600' : 'text-slate-300')
-                        }">${hasData ? okCompact : '-'}</div>
-                      </button>
-                    `;
-                  }).join("")}
-                </div>
+                      return `
+                        <button type="button" onclick="toggleRekapWeekDayFilter('${d.dateStr}')"
+                          class="py-1.5 px-0.5 rounded-xl border text-center transition ${
+                            isSelectedDay
+                              ? 'bg-[#0095f6] border-[#0095f6] text-white'
+                              : d.isToday
+                                ? 'bg-sky-50/80 border-sky-300 text-slate-900'
+                                : hasData
+                                  ? 'bg-white border-slate-200 text-slate-900'
+                                  : 'bg-[#fafafa] border-transparent text-slate-400'
+                          }">
+                          <div class="text-[9px] font-extrabold leading-tight ${isSelectedDay ? 'text-sky-100' : (d.isSunday ? 'text-rose-500' : 'text-slate-500')}">${d.dayShort}</div>
+                          <div class="text-[11px] font-black leading-tight">${d.dayNum}</div>
+                          <div class="text-[8.5px] font-extrabold leading-tight mt-0.5 truncate ${
+                            isSelectedDay ? 'text-white' : (hasData ? 'text-emerald-600' : 'text-slate-300')
+                          }">${hasData ? okCompact : '-'}</div>
+                        </button>
+                      `;
+                    }).join("")}
+                  </div>
+                ` : ""}
               </div>
             ` : ""}
           </div>
 
-          <!-- Divisi -->
-          <div class="flex gap-1 p-1 rounded-2xl bg-[#efefef]">
-            ${[{ id: "Sablon", label: "Sablon" }, { id: "Cat Semprot", label: "Semprot" }, { id: "ROTARI", label: "Rotari" }].map(d => `
-              <button type="button" onclick="setFilter('rekapDivFilter', '${d.id}'); state.rekapItemFilter = 'ALL'; state.rekapOpen = ''; render();"
-                class="flex-1 py-2 rounded-xl text-xs font-extrabold ${activeDivFilter === d.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">${d.label}</button>
-            `).join("")}
+          <!-- Filter Divisi (Sablon - Semprot - Rotari) & Shift -->
+          <div class="bg-white p-2.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2">
+            <div class="grid grid-cols-3 gap-1.5">
+              ${[
+                { id: "Sablon", label: "Sablon" },
+                { id: "Cat Semprot", label: "Semprot" },
+                { id: "ROTARI", label: "Rotari" }
+              ].map(d => `
+                <button type="button" onclick="setFilter('rekapDivFilter', '${d.id}'); state.rekapItemFilter = 'ALL'; render();"
+                  class="py-2 rounded-xl text-xs font-extrabold transition ${activeDivFilter === d.id ? 'bg-[#0095f6] text-white shadow-sm' : 'bg-[#fafafa] border border-slate-200/80 text-slate-700'}">
+                  ${d.label}
+                </button>
+              `).join("")}
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <div class="grid grid-cols-4 gap-1 flex-1">
+                ${["ALL", "PAGI", "SIANG", "MALAM"].map(sh => `
+                  <button type="button" onclick="setFilter('rekapShiftFilter', '${sh}')"
+                    class="py-1 rounded-lg text-[10.5px] font-extrabold transition ${state.rekapShiftFilter === sh ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600'}">
+                    ${sh === "ALL" ? "Semua Shift" : sh}
+                  </button>
+                `).join("")}
+              </div>
+              ${!isOperator ? `
+                <button type="button" onclick="exportRekapCSV()"
+                  class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold shrink-0">
+                  CSV
+                </button>
+              ` : ""}
+            </div>
           </div>
 
-          <!-- Filter Shift & Brand -->
-          <div class="space-y-1.5">
-            <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
-              ${["ALL", "PAGI", "SIANG", "MALAM"].map(s => rekapChip(`setFilter('rekapShiftFilter','${s}')`, s === "ALL" ? "Semua Shift" : s, state.rekapShiftFilter === s)).join("")}
+          <!-- Filter Brand & Item -->
+          <div class="bg-white p-2.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2">
+            <div class="flex items-center justify-between px-0.5">
+              <span class="text-[11px] font-black uppercase tracking-wide text-slate-700">
+                Brand (${esc(activeDivFilter === "Cat Semprot" ? "Semprot" : activeDivFilter)})
+              </span>
+              <span class="text-[10.5px] font-bold text-[#0095f6]">
+                ${totalOk.toLocaleString("id-ID")} OK • ${totalNg.toLocaleString("id-ID")} NG
+              </span>
             </div>
-            ${brandsWithData.length > 1 ? `
-              <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
-                ${rekapChip("setRekapBrandFilter('ALL')", "Semua Brand", state.rekapBrandFilter === "ALL")}
-                ${brandsWithData.map(b => rekapChip(`setRekapBrandFilter('${b}')`, b, state.rekapBrandFilter === b)).join("")}
-              </div>` : ""}
+            <div class="grid grid-cols-6 gap-1">
+              <button type="button" onclick="setRekapBrandFilter('ALL')"
+                class="py-1.5 px-1 rounded-xl text-center transition ${state.rekapBrandFilter === 'ALL' ? 'bg-[#0095f6] text-white' : 'bg-[#fafafa] text-slate-700 border border-slate-200/70'}">
+                <div class="text-[11px] font-black leading-tight">Semua</div>
+                <div class="text-[9px] font-bold ${state.rekapBrandFilter === 'ALL' ? 'text-sky-100' : 'text-slate-400'}">${allBrandItems.length}</div>
+              </button>
+              ${ASSEMBLY_DIVISIONS.map(code => {
+                const active = state.rekapBrandFilter === code;
+                const cnt = brandStats[code] ? brandStats[code].itemSet.size : 0;
+                return `
+                  <button type="button" onclick="setRekapBrandFilter('${code}')"
+                    class="py-1.5 px-1 rounded-xl text-center transition ${active ? 'bg-[#0095f6] text-white' : 'bg-[#fafafa] text-slate-700 border border-slate-200/70'}">
+                    <div class="text-[11px] font-black leading-tight">${code}</div>
+                    <div class="text-[9px] font-bold ${active ? 'text-sky-100' : 'text-slate-400'}">${cnt}</div>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+
+            ${availableBrandItemNames.length > 0 ? `
+              <div class="flex gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-slate-100">
+                <button type="button" onclick="setRekapItemFilter('ALL')"
+                  class="px-3 py-1 rounded-xl text-[10.5px] font-extrabold shrink-0 transition ${effectiveItemFilter === 'ALL' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}">
+                  Semua Item (${brandFilteredItems.length})
+                </button>
+                ${availableBrandItemNames.map(itemName => {
+                  const active = effectiveItemFilter === itemName;
+                  return `
+                    <button type="button" onclick="setRekapItemFilter('${escJsAttr(itemName)}')"
+                      class="px-3 py-1 rounded-xl text-[10.5px] font-extrabold uppercase shrink-0 transition ${active ? 'bg-[#0095f6] text-white' : 'bg-sky-50/70 text-slate-800 border border-sky-100'}">
+                      ${esc(itemName)}
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+            ` : ""}
+
+            <input id="rekapSearchInput" type="text" value="${esc(state.rekapSearch)}"
+              oninput="handleRekapSearchInput(this.value)"
+              autocomplete="off"
+              placeholder="🔍 Cari item, operator, atau mesin di rekap..."
+              class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold" />
           </div>
 
-          <!-- Ringkasan -->
-          <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 p-3 flex items-center justify-between gap-2">
-            <div class="min-w-0">
-              <div class="text-lg font-black text-slate-900 leading-tight">${totalOk.toLocaleString("id-ID")} <span class="text-xs font-bold text-emerald-600">OK</span></div>
-              <div class="text-[11px] font-semibold text-slate-500">${totalNg.toLocaleString("id-ID")} NG (${rejectPct}%) • ${filteredLogs.length} setoran${isWeekly ? ` • ${activeWorkDaysCount} hari` : ""}</div>
+          <!-- Ringkasan Angka OK / NG -->
+          <div class="grid grid-cols-3 gap-2">
+            <div class="bg-white p-3 rounded-2xl border border-[#dbdbdb]/80 text-center">
+              <div class="text-base font-black text-emerald-600">${totalOk.toLocaleString("id-ID")}</div>
+              <div class="text-[10.5px] font-bold text-slate-500">Total OK ${isWeekly && activeWeekDayFilter === "ALL" ? "(1 Mgg)" : "(pcs)"}</div>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <button type="button" onclick="openOutputModalFromRekap()" class="px-3 py-2 rounded-xl ig-btn-primary text-xs font-extrabold">+ Input</button>
-              ${!isOperator ? `<button type="button" onclick="exportRekapCSV()" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">CSV</button>` : ""}
+            <div class="bg-white p-3 rounded-2xl border border-[#dbdbdb]/80 text-center">
+              <div class="text-base font-black text-rose-600">${totalNg.toLocaleString("id-ID")}</div>
+              <div class="text-[10.5px] font-bold text-slate-500">Total NG ${isWeekly && activeWeekDayFilter === "ALL" ? "(1 Mgg)" : "(pcs)"}</div>
+            </div>
+            <div class="bg-white p-3 rounded-2xl border border-[#dbdbdb]/80 text-center">
+              <div class="text-base font-black text-slate-900">${isItemTab ? shownBrandItems.length : operatorSummaries.length}</div>
+              <div class="text-[10.5px] font-bold text-slate-500">
+                ${isItemTab ? "Item Tampil" : "Operator"}${isWeekly && activeWeekDayFilter === "ALL" && activeWorkDaysCount > 0 ? ` • ${activeWorkDaysCount}hr` : ""}
+              </div>
             </div>
           </div>
 
-          <!-- Tab: Per Item | Per Operator -->
-          ${!isOperator ? `
-            <div class="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#efefef]">
-              <button type="button" onclick="setFilter('rekapSubTab', 'item')" class="py-2 rounded-xl text-xs font-extrabold ${activeSubTab === 'item' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">Per Item</button>
-              <button type="button" onclick="setFilter('rekapSubTab', 'operator')" class="py-2 rounded-xl text-xs font-extrabold ${activeSubTab === 'operator' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">Per Operator</button>
-            </div>` : ""}
-
-          ${filteredLogs.length === 0 ? `
-            <div class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-1">
-              <div class="text-2xl">📊</div>
-              <div class="text-sm font-extrabold text-slate-800">Belum ada laporan</div>
-              <div class="text-xs font-medium text-slate-500">Tidak ada setoran pada periode dan filter ini.</div>
+          <!-- Sub-tab Tampilan: Per Item | Operator | Setoran + Tombol Input -->
+          <div class="flex items-center justify-between gap-2">
+            <div class="bg-white p-1 rounded-2xl border border-[#dbdbdb]/80 grid grid-cols-3 gap-1 flex-1">
+              <button type="button" onclick="setFilter('rekapSubTab', 'item')"
+                class="py-1.5 px-1 rounded-xl text-[11px] font-extrabold transition ${isItemTab ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
+                Per Item (${shownBrandItems.length})
+              </button>
+              <button type="button" onclick="setFilter('rekapSubTab', 'operator')"
+                class="py-1.5 px-1 rounded-xl text-[11px] font-extrabold transition ${activeSubTab === 'operator' ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
+                Operator (${operatorSummaries.length})
+              </button>
+              <button type="button" onclick="setFilter('rekapSubTab', 'semua')"
+                class="py-1.5 px-1 rounded-xl text-[11px] font-extrabold transition ${activeSubTab === 'semua' ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
+                Setoran (${filteredLogs.length})
+              </button>
             </div>
-          ` : activeSubTab === "item" ? `
-            <input id="rekapSearchInput" type="text" value="${esc(state.rekapSearch || "")}" oninput="setRekapSearch(this.value)"
-              placeholder="Cari item..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold" />
-            ${viewItems.length === 0 ? `<div class="text-center text-xs text-slate-400 py-6">Item tidak ditemukan.</div>` : `
-              <div class="space-y-2">
-                ${viewItems.map(it => {
-                  const rowKey = "i:" + it.key;
-                  const open = state.rekapOpen === rowKey;
-                  const opCount = new Set(it.logs.map(l => l.operatorId || l.operatorName)).size;
+            <button type="button" onclick="openOutputModalFromRekap()"
+              class="px-3 py-2.5 rounded-2xl ig-btn-primary text-xs font-extrabold shrink-0">
+              + Input
+            </button>
+          </div>
+
+          ${isItemTab ? `
+            ${shownBrandItems.length === 0 ? `
+              <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 p-8 text-center text-xs text-slate-400">
+                Belum ada hasil produksi <b>${esc(activeDivFilter)}</b> pada filter ini.
+              </div>
+            ` : `
+              <div class="space-y-2.5">
+                ${shownBrandItems.map(it => {
+                  const isOpen = state.rekapOpen === it.key || shownBrandItems.length === 1;
                   return `
                     <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
-                      <button type="button" onclick="toggleRekapRow('${escJsAttr(rowKey)}')" class="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left">
-                        <div class="min-w-0">
+                      <button type="button" onclick="toggleRekapOpen('${escJsAttr(it.key)}')"
+                        class="w-full px-3.5 py-2.5 bg-[#fafafa] text-left flex items-center justify-between gap-2">
+                        <div class="min-w-0 space-y-1">
                           <div class="flex items-center gap-1.5 flex-wrap">
-                            ${it.brand && it.brand !== "LAINNYA" ? getAssemblyDivBadge(it.brand, "sm") : ""}
-                            <span class="text-sm font-black text-slate-900 uppercase break-words">${esc(it.item)}</span>
+                            ${it.brand !== "LAINNYA"
+                              ? getAssemblyDivBadge(it.brand, "sm")
+                              : `<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[9px] font-black">NON-BRAND</span>`}
+                            <span class="px-1.5 py-0.5 rounded bg-[#0095f6] text-white text-[9px] font-black">${esc(it.division)}</span>
+                            <span class="text-xs font-black text-slate-900 uppercase break-words">${esc(it.item)}</span>
                           </div>
-                          <div class="text-[11px] font-semibold text-slate-500">${it.logs.length} setoran • ${opCount} operator${it.cumulativeTarget > 0 ? ` • Target ${it.cumulativeTarget.toLocaleString("id-ID")}` : ""}</div>
+                          <div class="text-[10.5px] font-semibold text-slate-500">
+                            ${it.logs.length} setoran • ${new Set(it.logs.map(x => x.operatorId || x.operatorName)).size} operator
+                            ${it.cumulativeTarget > 0
+                              ? (it.runShifts > 1
+                                  ? ` • Target ${it.runShifts} shift: ${it.cumulativeTarget.toLocaleString("id-ID")} pcs`
+                                  : ` • Target ${it.cumulativeTarget.toLocaleString("id-ID")} pcs`)
+                              : ""}
+                            <span class="text-[#0095f6] font-extrabold ml-1">${isOpen ? "▲" : "▼ Rincian"}</span>
+                          </div>
                         </div>
+
                         <div class="text-right shrink-0">
                           <div class="text-sm font-black text-emerald-600">${it.totalOk.toLocaleString("id-ID")} OK</div>
                           <div class="flex items-center justify-end gap-1.5">
                             <span class="text-[10.5px] font-bold text-rose-500">${it.totalNg.toLocaleString("id-ID")} NG</span>
-                            ${it.pct !== null ? `<span class="px-1.5 py-0.5 rounded-full text-[9.5px] font-black ${it.pct >= 100 ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">${it.pct}%</span>` : ""}
+                            ${it.pct !== null ? `
+                              <span class="px-1.5 py-0.5 rounded-full text-[9.5px] font-black ${it.pct >= 100 ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">
+                                ${it.pct}%
+                              </span>
+                            ` : ""}
                           </div>
                         </div>
-                        <span class="text-slate-400 text-xs">${open ? "▴" : "▾"}</span>
                       </button>
-                      ${open ? `<div class="divide-y divide-slate-100 border-t border-slate-100">${it.logs.map(l => renderRekapLogRow(l, rowCtx)).join("")}</div>` : ""}
-                    </div>`;
+
+                      ${isOpen ? `
+                        <div class="divide-y divide-slate-100 border-t border-slate-100">
+                          ${it.logs.map((l, idx) => `
+                            <div class="px-3.5 py-2 flex items-start justify-between gap-2 text-xs">
+                              <div class="min-w-0 space-y-0.5">
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                  <span class="text-[10px] font-black text-slate-400">${idx + 1}.</span>
+                                  ${isWeekly ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9.5px] font-extrabold">${formatShortIndoDate(l.date)}</span>` : ""}
+                                  <span class="px-1.5 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[9.5px] font-extrabold">${esc(l.shift)}</span>
+                                  <span class="font-extrabold text-slate-800">${esc(getLogUnitName(l))}</span>
+                                  <span class="text-slate-400">•</span>
+                                  <span class="font-bold text-slate-700">${esc(l.operatorName || l.operatorId)}</span>
+                                </div>
+                                ${l.rejectType ? `
+                                  <div class="text-[10px] font-bold text-rose-600">Reject: ${esc(l.rejectType)}</div>
+                                ` : ""}
+                                ${l.note ? `
+                                  <div class="text-[10.5px] text-slate-500">Ket: ${esc(l.note)}</div>
+                                ` : ""}
+                              </div>
+
+                              <div class="flex flex-col items-end gap-1 shrink-0">
+                                <div class="font-black text-emerald-600">${Number(l.ok || 0).toLocaleString("id-ID")} OK</div>
+                                <div class="text-[10px] font-bold text-rose-500">${Number(l.ng || 0).toLocaleString("id-ID")} NG</div>
+                                ${(!isOperator || canOperatorEditLog(l, u)) ? `
+                                  <div class="flex items-center gap-1 mt-0.5">
+                                    <button type="button" onclick="openEditLogModal('${escJsAttr(l.id)}')"
+                                      class="px-2 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[10px] font-extrabold">
+                                      Edit
+                                    </button>
+                                    ${!isOperator ? `
+                                      <button type="button" onclick="deleteOutputLog('${escJsAttr(l.id)}')"
+                                        class="px-2 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-extrabold">
+                                        Hapus
+                                      </button>
+                                    ` : ""}
+                                  </div>
+                                ` : ""}
+                              </div>
+                            </div>
+                          `).join("")}
+                        </div>
+                      ` : ""}
+                    </div>
+                  `;
                 }).join("")}
-              </div>`}
-          ` : `
-            <div class="space-y-2">
+              </div>
+            `}
+          ` : filteredLogs.length === 0 ? `
+            <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 p-8 text-center text-xs text-slate-400">
+              Belum ada laporan hasil produksi <b>${esc(activeDivFilter)}</b> pada ${isWeekly ? `periode minggu <b>${esc(weekInfo.shortRangeLabel)}</b>` : "tanggal dan filter ini"}.
+            </div>
+          ` : activeSubTab === "operator" ? `
+            <div class="space-y-2.5">
               ${operatorSummaries.map(opSum => {
-                const rowKey = "o:" + opSum.operatorId + ":" + opSum.operatorName;
-                const open = state.rekapOpen === rowKey;
                 const shiftCount = Math.max(1, opSum.shiftRunKeys.size);
                 const avgShiftPct = opSum.hasAnyTarget ? Math.round(opSum.weightedPctSum / shiftCount) : null;
+                const shiftLabel = [...opSum.shifts].join("/") || "-";
+
                 return `
                   <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
-                    <button type="button" onclick="toggleRekapRow('${escJsAttr(rowKey)}')" class="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left">
+                    <div class="px-3.5 py-2.5 bg-[#fafafa] border-b border-slate-100 flex items-center justify-between gap-2">
                       <div class="min-w-0">
-                        <div class="text-sm font-black text-slate-900 break-words">${esc(opSum.operatorName)}</div>
-                        <div class="text-[11px] font-semibold text-slate-500">${opSum.group ? esc(opSum.group) + " • " : ""}${opSum.logs.length} setoran • Shift ${esc([...opSum.shifts].join("/") || "-")}</div>
-                      </div>
-                      <div class="text-right shrink-0">
-                        <div class="text-sm font-black text-emerald-600">${opSum.totalOk.toLocaleString("id-ID")} OK</div>
-                        <div class="flex items-center justify-end gap-1.5">
-                          <span class="text-[10.5px] font-bold text-rose-500">${opSum.totalNg.toLocaleString("id-ID")} NG</span>
-                          ${avgShiftPct !== null ? `<span class="px-1.5 py-0.5 rounded-full text-[9.5px] font-black ${avgShiftPct >= 100 ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">${avgShiftPct}%</span>` : ""}
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="text-xs font-black text-slate-900 truncate">${esc(opSum.operatorName)}</span>
+                          <span class="px-1.5 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[9.5px] font-extrabold">${esc(opSum.operatorId)}</span>
+                          ${opSum.group ? `<span class="text-[9.5px] font-bold text-slate-500">• ${esc(opSum.group)}</span>` : ""}
+                        </div>
+                        <div class="text-[10.5px] text-slate-500 font-semibold">
+                          ${esc(opSum.division)} • Shift ${esc(shiftLabel)} • ${isWeekly ? `${opSum.workDates.size} hari (${opSum.logs.length} setoran)` : `${opSum.logs.length} setoran`}
                         </div>
                       </div>
-                      <span class="text-slate-400 text-xs">${open ? "▴" : "▾"}</span>
-                    </button>
-                    ${open ? `<div class="divide-y divide-slate-100 border-t border-slate-100">${opSum.logs.map(l => renderRekapLogRow(l, { ...rowCtx, byOperator: true })).join("")}</div>` : ""}
-                  </div>`;
+
+                      <div class="text-right shrink-0">
+                        <div class="text-xs font-black text-emerald-600">${opSum.totalOk.toLocaleString("id-ID")} OK</div>
+                        <div class="flex items-center justify-end gap-1.5">
+                          <span class="text-[10px] font-bold text-rose-500">${opSum.totalNg.toLocaleString("id-ID")} NG</span>
+                          ${avgShiftPct !== null ? `
+                            <span class="px-1.5 py-0.5 rounded-full text-[9.5px] font-black ${avgShiftPct >= 100 ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">
+                              ${avgShiftPct}%${isWeekly && shiftCount > 1 ? "/shift" : " Target"}
+                            </span>
+                          ` : ""}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="divide-y divide-slate-100">
+                      ${opSum.logs.map((l, idx) => {
+                        const tgt = findTargetForLog(l.division, l.item, l.assemblyDiv);
+                        const rowPct = tgt && Number(tgt.qty) > 0 ? Math.round((Number(l.ok || 0) / Number(tgt.qty)) * 100) : null;
+
+                        return `
+                          <div class="px-3 py-2 flex items-start justify-between gap-2 text-xs">
+                            <div class="min-w-0 space-y-0.5">
+                              <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="text-[10px] font-black text-slate-400">${idx + 1}.</span>
+                                ${isWeekly ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9.5px] font-extrabold">${formatShortIndoDate(l.date)}</span>` : ""}
+                                <span class="px-1.5 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[9px] font-extrabold">${esc(l.shift)}</span>
+                                <span class="font-extrabold text-slate-800">${esc(getLogUnitName(l))}</span>
+                                ${l.assemblyDiv ? `<span class="px-1.5 py-[0.5px] rounded bg-slate-800 text-white text-[9px] font-black">${esc(l.assemblyDiv)}</span>` : ""}
+                                <span class="font-black text-slate-900 uppercase">${esc(l.item)}</span>
+                              </div>
+                              ${l.rejectType ? `
+                                <div class="text-[10px] font-bold text-rose-600">Reject: ${esc(l.rejectType)}</div>
+                              ` : ""}
+                              ${l.note ? `
+                                <div class="text-[10.5px] text-slate-500">Ket: ${esc(l.note)}</div>
+                              ` : ""}
+                              ${l.editedBy ? `
+                                <div class="text-[9.5px] text-amber-600 font-bold">Dikoreksi oleh: ${esc(l.editedBy)}</div>
+                              ` : ""}
+                            </div>
+
+                            <div class="flex flex-col items-end gap-1 shrink-0">
+                              <div class="font-black text-emerald-600">${Number(l.ok || 0).toLocaleString("id-ID")} OK</div>
+                              <div class="text-[10px] font-bold text-rose-500">
+                                ${Number(l.ng || 0).toLocaleString("id-ID")} NG ${rowPct !== null ? `• ${rowPct}%` : ""}
+                              </div>
+                              ${(!isOperator || canOperatorEditLog(l, u)) ? `
+                                <div class="flex items-center gap-1 mt-0.5">
+                                  <button type="button" onclick="openEditLogModal('${escJsAttr(l.id)}')"
+                                    class="px-2 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[10px] font-extrabold">
+                                    Edit
+                                  </button>
+                                  ${!isOperator ? `
+                                    <button type="button" onclick="deleteOutputLog('${escJsAttr(l.id)}')"
+                                      class="px-2 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-extrabold">
+                                      Hapus
+                                    </button>
+                                  ` : ""}
+                                </div>
+                              ` : ""}
+                            </div>
+                          </div>
+                        `;
+                      }).join("")}
+                    </div>
+                  </div>
+                `;
               }).join("")}
+            </div>
+          ` : `
+            <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 overflow-hidden">
+              <div class="divide-y divide-slate-100">
+                ${sortedChronoLogs.map(l => {
+                  const tgt = findTargetForLog(l.division, l.item, l.assemblyDiv);
+                  const pct = tgt && Number(tgt.qty) > 0 ? Math.round((Number(l.ok || 0) / Number(tgt.qty)) * 100) : null;
+
+                  return `
+                    <div class="p-3 flex items-start justify-between gap-2 text-xs">
+                      <div class="space-y-0.5 min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          ${isWeekly ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 text-[9.5px] font-extrabold">${formatShortIndoDate(l.date)}</span>` : ""}
+                          <span class="px-1.5 py-0.5 rounded bg-[#0095f6] text-white text-[9.5px] font-black">${esc(l.division)}</span>
+                          <span class="px-1.5 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[9.5px] font-extrabold">${esc(l.shift)}</span>
+                          <span class="font-extrabold text-slate-800">${esc(getLogUnitName(l))}</span>
+                          ${l.assemblyDiv ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-black">${esc(l.assemblyDiv)}</span>` : ""}
+                        </div>
+                        <div class="font-black text-slate-900 uppercase">${esc(l.item)}</div>
+                        <div class="text-[11px] text-slate-500">
+                          Operator: <b class="text-slate-700">${esc(l.operatorName || l.operatorId)}</b>
+                        </div>
+                        ${l.rejectType ? `
+                          <div class="inline-block px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 text-[10px] font-bold">
+                            Reject: ${esc(l.rejectType)}
+                          </div>
+                        ` : ""}
+                        ${l.note ? `<div class="text-[11px] text-slate-600 font-medium">Ket: ${esc(l.note)}</div>` : ""}
+                        ${l.editedBy ? `<div class="text-[9.5px] text-amber-600 font-bold">Dikoreksi oleh: ${esc(l.editedBy)}</div>` : ""}
+                      </div>
+
+                      <div class="flex flex-col items-end gap-1.5 shrink-0">
+                        <div class="text-right">
+                          <div class="font-black text-emerald-600">${Number(l.ok || 0).toLocaleString("id-ID")} OK</div>
+                          <div class="text-[10.5px] font-bold text-rose-500">
+                            ${Number(l.ng || 0).toLocaleString("id-ID")} NG ${pct !== null ? `• ${pct}%` : ""}
+                          </div>
+                        </div>
+                        ${(!isOperator || canOperatorEditLog(l, u)) ? `
+                          <div class="flex items-center gap-1">
+                            <button type="button" onclick="openEditLogModal('${escJsAttr(l.id)}')"
+                              class="px-2 py-0.5 rounded bg-sky-50 text-[#0095f6] text-[10px] font-extrabold">
+                              Edit
+                            </button>
+                            ${!isOperator ? `
+                              <button type="button" onclick="deleteOutputLog('${escJsAttr(l.id)}')"
+                                class="px-2 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-extrabold">
+                                Hapus
+                              </button>
+                            ` : ""}
+                          </div>
+                        ` : ""}
+                      </div>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
             </div>
           `}
         </div>
@@ -4214,7 +4329,10 @@
           ${state.masterSubTab === "karyawan" ? `
             ${isAdmin ? `
               <form onsubmit="addOperator(event)" class="bg-white p-3.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2.5">
-                <div class="text-xs font-extrabold uppercase text-slate-800">Tambah Karyawan Baru</div>
+                <div class="flex items-center justify-between">
+                  <div class="text-xs font-extrabold uppercase text-slate-800">Tambah Karyawan Baru</div>
+                  <button type="button" onclick="refreshMasterData()" class="text-[11px] font-extrabold text-[#0095f6]">↻ Segarkan Server</button>
+                </div>
                 <div class="grid grid-cols-3 gap-2">
                   <input id="newOpId" type="text" required placeholder="ID (Mis. 2606824)"
                     class="px-3 py-2 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold uppercase" />
@@ -4270,7 +4388,6 @@
               ${renderMasterEmployeeListHtml()}
             </div>
           ` : `
-            <!-- FORM TAMBAH / UBAH ITEM & TARGET DI BAGIAN ATAS -->
             ${isAdmin ? `
               <form onsubmit="addTarget(event)" class="bg-white p-3.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2.5">
                 <div class="flex items-center justify-between gap-2">
@@ -4310,7 +4427,6 @@
               </form>
             ` : ""}
 
-            <!-- BARU DAFTAR PILIH (1. DIVISI -> 2. BAGIAN PRODUKSI -> CARI -> DAFTAR) -->
             <div class="bg-white p-2.5 rounded-2xl border border-[#dbdbdb]/80 space-y-2">
               <div class="flex items-center justify-between px-0.5">
                 <span class="text-[11px] font-black uppercase tracking-wide text-slate-700">1. Daftar Pilih Divisi</span>
@@ -5021,8 +5137,7 @@
       const rot = getRotationInfo(activeDate);
       const activeGroup = m.shift ? (rot.shiftToGroup[m.shift] || "GRUP A") : "";
       const eligibleOps = m.shift ? getEligibleOperatorsForShift(activeDate, m.shift, true) : [];
-      const firstEnt = m.entries[0] || {};
-      const showMoveMachineShortcut = false; // Pindah Mesin kini hanya lewat Beranda operator
+      const showMoveMachineShortcut = isOperator && !isEdit && m.entries.length === 1;
 
       const totalDraftOk = m.entries.reduce((acc, ent) => acc + (Math.max(0, Math.floor(Number(ent.ok || 0)) || 0)), 0);
       const totalDraftNg = m.entries.reduce((acc, ent) => acc + (Math.max(0, Math.floor(Number(ent.ng || 0)) || 0)), 0);
@@ -5610,7 +5725,32 @@
       `;
     }
 
-    // --- KONEKSI FIREBASE REAL-TIME ---
+    // --- KONEKSI FIREBASE REAL-TIME (HEMAT KUOTA READS) ---
+    let unsubSchedules = null;
+    let unsubLogs = null;
+    let activeSyncWindow = { minDate: "", maxDate: "" };
+    let hiddenAtTimestamp = 0;
+
+    function getSyncDateWindow(centerDateStr) {
+      return {
+        minDate: shiftDateStr(centerDateStr, -21),
+        maxDate: shiftDateStr(centerDateStr, 14)
+      };
+    }
+
+    function hasAnyOpenModal() {
+      return Boolean(
+        state.calendarModal ||
+        state.cellModal ||
+        state.setupModal ||
+        state.inputModal ||
+        state.moveMachineModal ||
+        state.editOpModal ||
+        state.editTargetModal ||
+        state.confirmModal
+      );
+    }
+
     function applyLoadedOperators(rawList) {
       state.operatorsLoading = false;
       state.operators = mergeWithDefaultSeeds(rawList);
@@ -5637,7 +5777,7 @@
         return;
       }
 
-      if (!state.calendarModal && !state.cellModal && !state.setupModal && !state.inputModal && !state.moveMachineModal && !state.editOpModal && !state.editTargetModal && !state.confirmModal) {
+      if (!hasAnyOpenModal()) {
         render();
       }
     }
@@ -5670,10 +5810,145 @@
     function handleSnapshotError(colName, err) {
       console.error(`Snapshot error (${colName}):`, err);
       state.dbError = `${colName}: ${err?.code || err?.message || "Akses ditolak"}`;
-      if (!state.calendarModal && !state.cellModal && !state.setupModal && !state.inputModal && !state.moveMachineModal && !state.editOpModal && !state.editTargetModal && !state.confirmModal) {
+      if (!hasAnyOpenModal()) {
         render();
       }
     }
+
+    function stopWindowedListeners() {
+      if (typeof unsubSchedules === "function") {
+        unsubSchedules();
+        unsubSchedules = null;
+      }
+      if (typeof unsubLogs === "function") {
+        unsubLogs();
+        unsubLogs = null;
+      }
+    }
+
+    // Hanya dengarkan jadwal & laporan dalam rentang tanggal aktif (±3 minggu)
+    function subscribeWindowedCollections(force = false) {
+      if (!db || !fb || document.hidden) return;
+      const { minDate, maxDate } = getSyncDateWindow(state.date);
+
+      if (
+        !force &&
+        unsubSchedules &&
+        unsubLogs &&
+        activeSyncWindow.minDate &&
+        state.date >= shiftDateStr(activeSyncWindow.minDate, 7) &&
+        state.date <= shiftDateStr(activeSyncWindow.maxDate, -3)
+      ) {
+        return;
+      }
+
+      stopWindowedListeners();
+      activeSyncWindow = { minDate, maxDate };
+
+      const schedQuery = fb.query(
+        fb.collection(db, "schedules"),
+        fb.where("date", ">=", minDate),
+        fb.where("date", "<=", maxDate)
+      );
+
+      unsubSchedules = fb.onSnapshot(schedQuery, snap => {
+        state.dbError = "";
+        const nextMap = {};
+        Object.keys(state.schedules || {}).forEach(k => {
+          const item = state.schedules[k];
+          if (item && (item.date < minDate || item.date > maxDate)) {
+            nextMap[k] = item;
+          }
+        });
+        snap.forEach(d => {
+          nextMap[d.id] = d.data();
+        });
+        state.schedules = nextMap;
+        saveLocalBackup();
+        if (state.user && state.user.role === "Operator" && !state.initialSchedulesLoaded) {
+          state.initialSchedulesLoaded = true;
+          autoFocusOperatorDivision(true);
+        }
+        if (state.user && !hasAnyOpenModal()) render();
+      }, err => handleSnapshotError("schedules", err));
+
+      const logsQuery = fb.query(
+        fb.collection(db, "logs"),
+        fb.where("date", ">=", minDate),
+        fb.where("date", "<=", maxDate)
+      );
+
+      unsubLogs = fb.onSnapshot(logsQuery, snap => {
+        const outsideWindow = (state.logs || []).filter(l => l && (l.date < minDate || l.date > maxDate));
+        const insideWindow = [];
+        snap.forEach(d => insideWindow.push({ id: d.id, ...d.data() }));
+        const merged = [...insideWindow, ...outsideWindow];
+        merged.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+        state.logs = merged;
+        saveLocalBackup();
+        if (state.user && !hasAnyOpenModal()) render();
+      }, err => handleSnapshotError("logs", err));
+    }
+
+    function ensureDateInSyncWindow() {
+      subscribeWindowedCollections(false);
+    }
+
+    // Muat data master sekali baca (getDocs) agar tidak membebani kuota reads real-time
+    async function fetchMasterCollectionsOnce(fallbackTimer = null) {
+      if (!db || !fb) return;
+      try {
+        const [opsSnap, setupsSnap, relSnap, tgtSnap] = await Promise.all([
+          fb.getDocs(fb.collection(db, "operators")),
+          fb.getDocs(fb.collection(db, "machine_setups")),
+          fb.getDocs(fb.collection(db, "releases")),
+          fb.getDocs(fb.collection(db, "targets"))
+        ]);
+
+        if (fallbackTimer) clearTimeout(fallbackTimer);
+        state.dbError = "";
+
+        const opsList = [];
+        opsSnap.forEach(d => opsList.push(normalizeOperatorRecord(d.id, d.data())));
+        applyLoadedOperators(opsList);
+
+        const setupsMap = {};
+        setupsSnap.forEach(d => { setupsMap[d.id] = d.data(); });
+        state.machineSetups = setupsMap;
+
+        const relMap = {};
+        relSnap.forEach(d => { relMap[d.id] = d.data(); });
+        state.releases = relMap;
+
+        const tgtList = [];
+        tgtSnap.forEach(d => tgtList.push({ id: d.id, ...d.data() }));
+        state.targets = tgtList;
+
+        saveLocalBackup();
+        if (state.user && !hasAnyOpenModal()) render();
+      } catch (err) {
+        const okRest = await fetchOperatorsRestFallback();
+        if (!okRest) handleSnapshotError("master", err);
+      }
+    }
+
+    async function refreshMasterData() {
+      await fetchMasterCollectionsOnce();
+      showToast("Data master disegarkan dari server", "success");
+    }
+
+    // Jeda koneksi real-time otomatis saat layar HP dimatikan / pindah aplikasi
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        hiddenAtTimestamp = Date.now();
+        stopWindowedListeners();
+      } else if (db && fb) {
+        subscribeWindowedCollections(true);
+        if (hiddenAtTimestamp && Date.now() - hiddenAtTimestamp > 5 * 60 * 1000) {
+          fetchMasterCollectionsOnce();
+        }
+      }
+    });
 
     async function initFirebase() {
       const fallbackTimer = setTimeout(() => {
@@ -5691,12 +5966,16 @@
         ]);
         const { initializeApp } = appMod;
         const { getAuth, signInAnonymously } = authMod;
-        const { getFirestore, collection, onSnapshot } = fsMod;
+        const { getFirestore } = fsMod;
         fb = {
           collection: fsMod.collection,
           doc: fsMod.doc,
           setDoc: fsMod.setDoc,
           deleteDoc: fsMod.deleteDoc,
+          getDocs: fsMod.getDocs,
+          onSnapshot: fsMod.onSnapshot,
+          query: fsMod.query,
+          where: fsMod.where,
           writeBatch: fsMod.writeBatch
         };
 
@@ -5711,62 +5990,8 @@
         state.dbConnected = true;
         state.dbError = "";
 
-        onSnapshot(collection(db, "operators"), snap => {
-          clearTimeout(fallbackTimer);
-          state.dbError = "";
-          const list = [];
-          snap.forEach(d => list.push(normalizeOperatorRecord(d.id, d.data())));
-          applyLoadedOperators(list);
-        }, async err => {
-          const okRest = await fetchOperatorsRestFallback();
-          if (!okRest) handleSnapshotError("operators", err);
-        });
-
-        onSnapshot(collection(db, "schedules"), snap => {
-          state.dbError = "";
-          const map = {};
-          snap.forEach(d => { map[d.id] = d.data(); });
-          state.schedules = map;
-          saveLocalBackup();
-          if (state.user && state.user.role === "Operator" && !state.initialSchedulesLoaded) {
-            state.initialSchedulesLoaded = true;
-            autoFocusOperatorDivision(true);
-          }
-          if (state.user && !state.calendarModal && !state.cellModal && !state.setupModal && !state.inputModal && !state.moveMachineModal && !state.confirmModal) render();
-        }, err => handleSnapshotError("schedules", err));
-
-        onSnapshot(collection(db, "machine_setups"), snap => {
-          const map = {};
-          snap.forEach(d => { map[d.id] = d.data(); });
-          state.machineSetups = map;
-          saveLocalBackup();
-          if (state.user && !state.calendarModal && !state.cellModal && !state.setupModal && !state.inputModal && !state.moveMachineModal && !state.confirmModal) render();
-        }, err => handleSnapshotError("machine_setups", err));
-
-        onSnapshot(collection(db, "releases"), snap => {
-          const map = {};
-          snap.forEach(d => { map[d.id] = d.data(); });
-          state.releases = map;
-          saveLocalBackup();
-          if (state.user && !state.calendarModal && !state.cellModal && !state.setupModal && !state.inputModal && !state.moveMachineModal && !state.confirmModal) render();
-        }, err => handleSnapshotError("releases", err));
-
-        onSnapshot(collection(db, "logs"), snap => {
-          const list = [];
-          snap.forEach(d => list.push({ id: d.id, ...d.data() }));
-          list.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
-          state.logs = list;
-          saveLocalBackup();
-          if (state.user && !state.calendarModal && !state.cellModal && !state.setupModal && !state.inputModal && !state.moveMachineModal && !state.editOpModal && !state.editTargetModal && !state.confirmModal) render();
-        }, err => handleSnapshotError("logs", err));
-
-        onSnapshot(collection(db, "targets"), snap => {
-          const list = [];
-          snap.forEach(d => list.push({ id: d.id, ...d.data() }));
-          state.targets = list;
-          saveLocalBackup();
-          if (state.user && !state.calendarModal && !state.cellModal && !state.setupModal && !state.inputModal && !state.moveMachineModal && !state.editTargetModal && !state.confirmModal) render();
-        }, err => handleSnapshotError("targets", err));
+        await fetchMasterCollectionsOnce(fallbackTimer);
+        subscribeWindowedCollections(true);
       } catch (err) {
         console.error("Init Firebase gagal:", err);
         clearTimeout(fallbackTimer);
@@ -5788,6 +6013,9 @@
     window.openOutputModalFromRekap = openOutputModalFromRekap;
     window.setRekapBrandFilter = setRekapBrandFilter;
     window.setRekapItemFilter = setRekapItemFilter;
+    window.toggleRekapOpen = toggleRekapOpen;
+    window.toggleRekapShowDays = toggleRekapShowDays;
+    window.handleRekapSearchInput = handleRekapSearchInput;
     window.openCalendarModal = openCalendarModal;
     window.closeCalendarModal = closeCalendarModal;
     window.stepCalendarMonth = stepCalendarMonth;
@@ -5873,6 +6101,7 @@
     window.saveEditTarget = saveEditTarget;
     window.deleteTarget = deleteTarget;
     window.executeDeleteTarget = executeDeleteTarget;
+    window.refreshMasterData = refreshMasterData;
     window.state = state;
 
     render();
