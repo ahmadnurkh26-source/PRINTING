@@ -5838,9 +5838,11 @@
     let hiddenAtTimestamp = 0;
 
     function getSyncDateWindow(centerDateStr) {
+      // Hanya minggu yang sedang dilihat (Senin-Minggu) + 1 hari sebelumnya (untuk salin shift sebelumnya)
+      const wk = getWeekPeriodInfo(centerDateStr);
       return {
-        minDate: shiftDateStr(centerDateStr, -21),
-        maxDate: shiftDateStr(centerDateStr, 14)
+        minDate: shiftDateStr(wk.startDate, -1),
+        maxDate: wk.endDate
       };
     }
 
@@ -5932,7 +5934,7 @@
       }
     }
 
-    // Hanya dengarkan jadwal & laporan dalam rentang tanggal aktif (±3 minggu)
+    // Hanya dengarkan jadwal & laporan untuk minggu yang sedang dilihat; dipasang ulang saat minggu berganti
     function subscribeWindowedCollections(force = false) {
       if (!db || !fb || document.hidden) return;
       const { minDate, maxDate } = getSyncDateWindow(state.date);
@@ -5942,8 +5944,8 @@
         unsubSchedules &&
         unsubLogs &&
         activeSyncWindow.minDate &&
-        state.date >= shiftDateStr(activeSyncWindow.minDate, 7) &&
-        state.date <= shiftDateStr(activeSyncWindow.maxDate, -3)
+        state.date >= shiftDateStr(activeSyncWindow.minDate, 1) &&
+        state.date <= activeSyncWindow.maxDate
       ) {
         return;
       }
@@ -6004,10 +6006,9 @@
     async function fetchMasterCollectionsOnce(fallbackTimer = null) {
       if (!db || !fb) return;
       try {
-        const [opsSnap, setupsSnap, relSnap, tgtSnap] = await Promise.all([
+        const [opsSnap, setupsSnap, tgtSnap] = await Promise.all([
           fb.getDocs(fb.collection(db, "operators")),
           fb.getDocs(fb.collection(db, "machine_setups")),
-          fb.getDocs(fb.collection(db, "releases")),
           fb.getDocs(fb.collection(db, "targets"))
         ]);
 
@@ -6021,10 +6022,6 @@
         const setupsMap = {};
         setupsSnap.forEach(d => { setupsMap[d.id] = d.data(); });
         state.machineSetups = setupsMap;
-
-        const relMap = {};
-        relSnap.forEach(d => { relMap[d.id] = d.data(); });
-        state.releases = relMap;
 
         const tgtList = [];
         tgtSnap.forEach(d => tgtList.push({ id: d.id, ...d.data() }));
@@ -6044,15 +6041,21 @@
     }
 
     // Jeda koneksi real-time otomatis saat layar HP dimatikan / pindah aplikasi
+    let hideTimer = null;
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         hiddenAtTimestamp = Date.now();
-        stopWindowedListeners();
+        if (hideTimer) clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => {
+          if (document.hidden) stopWindowedListeners();
+        }, 10 * 60 * 1000);
       } else if (db && fb) {
-        subscribeWindowedCollections(true);
-        if (hiddenAtTimestamp && Date.now() - hiddenAtTimestamp > 5 * 60 * 1000) {
+        if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+        subscribeWindowedCollections(false);
+        if (hiddenAtTimestamp && Date.now() - hiddenAtTimestamp > 30 * 60 * 1000) {
           fetchMasterCollectionsOnce();
         }
+        hiddenAtTimestamp = 0;
       }
     });
 
@@ -6061,7 +6064,7 @@
         if (state.operatorsLoading) {
           fetchOperatorsRestFallback();
         }
-      }, 2500);
+      }, 6000);
 
       try {
         const FB_BASE = "https://www.gstatic.com/firebasejs/10.12.2/";
@@ -6092,7 +6095,15 @@
         } catch (authErr) {
           console.warn("Anonymous auth dilewati:", authErr);
         }
-        db = getFirestore(app);
+        // Cache offline di ponsel: dokumen yang sudah ada tidak dibaca ulang (selama koneksi putus < 30 menit)
+        try {
+          db = fsMod.initializeFirestore(app, {
+            localCache: fsMod.persistentLocalCache({ tabManager: fsMod.persistentMultipleTabManager() })
+          });
+        } catch (cacheErr) {
+          console.warn("Cache offline tidak aktif:", cacheErr);
+          db = getFirestore(app);
+        }
         state.dbConnected = true;
         state.dbError = "";
 
