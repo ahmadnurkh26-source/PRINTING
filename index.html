@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="app-version" content="2026-12-12-a" />
   <title>PRINTING - Manajemen Produksi</title>
   <script>
     // Diagnostik: tampilkan error milik aplikasi di layar (berguna di ponsel tanpa console).
@@ -2991,6 +2992,7 @@
               </div>
               <div class="flex items-center gap-2.5">
                 <span id="liveClock" class="text-[11px] font-bold text-slate-400 tabular-nums">${formatLiveDateTime()}</span>
+                <span class="text-[9px] font-bold text-slate-300">v${esc(APP_VERSION)}</span>
                 <button type="button" onclick="logoutUser()" class="text-xs font-extrabold text-[#0095f6] py-1">Keluar</button>
               </div>
             </div>
@@ -6220,6 +6222,65 @@
     window.executeDeleteTarget = executeDeleteTarget;
     window.refreshMasterData = refreshMasterData;
     window.state = state;
+
+    // --- PEMBARUAN VERSI OTOMATIS (tanpa memakai kuota Firestore) ---
+    const APP_VERSION = (document.querySelector('meta[name="app-version"]') || {}).content || "";
+    let newVersionSeen = "";
+    let lastVersionCheck = 0;
+    let versionHiddenAt = 0;
+
+    function isAnyModalOpen() {
+      return !!(state.calendarModal || state.cellModal || state.setupModal || state.inputModal ||
+        state.moveMachineModal || state.editOpModal || state.editTargetModal || state.confirmModal);
+    }
+
+    function reloadForNewVersion() {
+      const v = newVersionSeen || String(Date.now());
+      try { sessionStorage.setItem("printing_reloaded_for", v); } catch (e) {}
+      location.replace(location.pathname + "?v=" + encodeURIComponent(v));
+    }
+
+    function showUpdateBanner() {
+      if (document.getElementById("updateBanner")) return;
+      const el = document.createElement("div");
+      el.id = "updateBanner";
+      el.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 8px);z-index:99998;background:#0095f6;color:#fff;border-radius:999px;padding:6px 6px 6px 16px;display:flex;align-items:center;gap:10px;font:700 12px sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25)";
+      el.innerHTML = '<span>Versi baru tersedia</span><button type="button" style="background:#fff;color:#0095f6;border:0;border-radius:999px;padding:7px 12px;font:800 12px sans-serif">Muat Ulang</button>';
+      el.querySelector("button").addEventListener("click", reloadForNewVersion);
+      document.body.appendChild(el);
+    }
+
+    // Memeriksa nomor versi di GitHub Pages (hanya 4 KB pertama). Bila ada versi baru:
+    // muat ulang otomatis jika diizinkan dan tidak ada form terbuka; selain itu tampilkan pita.
+    async function checkForNewVersion(allowAutoReload) {
+      if (!APP_VERSION || location.protocol === "file:") return;
+      const now = Date.now();
+      if (now - lastVersionCheck < 60 * 1000) return;
+      lastVersionCheck = now;
+      try {
+        const res = await fetch(location.pathname + "?vcheck=" + now, { cache: "no-store", headers: { Range: "bytes=0-4095" } });
+        if (!res.ok) return;
+        const m = (await res.text()).match(/<meta name="app-version" content="([^"]+)"/);
+        if (!m || m[1] === APP_VERSION) return;
+        newVersionSeen = m[1];
+        let already = "";
+        try { already = sessionStorage.getItem("printing_reloaded_for") || ""; } catch (e) {}
+        if (allowAutoReload && !isAnyModalOpen() && already !== newVersionSeen) reloadForNewVersion();
+        else showUpdateBanner();
+      } catch (e) {}
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        versionHiddenAt = Date.now();
+      } else {
+        const away = versionHiddenAt ? Date.now() - versionHiddenAt : 0;
+        versionHiddenAt = 0;
+        if (away > 5 * 60 * 1000) checkForNewVersion(away > 30 * 60 * 1000);
+      }
+    });
+    setTimeout(() => checkForNewVersion(true), 15000);
+    setInterval(() => { if (!document.hidden) checkForNewVersion(false); }, 20 * 60 * 1000);
 
     render();
     initFirebase();
