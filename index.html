@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="app-version" content="2026-12-12-a" />
+  <meta name="app-version" content="2026-12-15-a" />
   <title>PRINTING - Manajemen Produksi</title>
   <script>
     // Diagnostik: tampilkan error milik aplikasi di layar (berguna di ponsel tanpa console).
@@ -5806,6 +5806,7 @@
         app.innerHTML = `${renderLogin()}<div id="toastContainer"></div>`;
         return;
       }
+      ensureDateInSyncWindow();
 
       const isOperator = state.user.role === "Operator";
       let content = "";
@@ -5836,7 +5837,8 @@
     // --- KONEKSI FIREBASE REAL-TIME (HEMAT KUOTA READS) ---
     let unsubSchedules = null;
     let unsubLogs = null;
-    let activeSyncWindow = { minDate: "", maxDate: "" };
+    let activeSchedWindow = { minDate: "", maxDate: "" };
+    let activeLogsWindow = { minDate: "", maxDate: "" };
     let hiddenAtTimestamp = 0;
 
     function getSyncDateWindow(centerDateStr) {
@@ -5936,31 +5938,37 @@
       }
     }
 
-    // Hanya dengarkan jadwal & laporan untuk minggu yang sedang dilihat; dipasang ulang saat minggu berganti
-    function subscribeWindowedCollections(force = false) {
-      if (!db || !fb || document.hidden) return;
-      const { minDate, maxDate } = getSyncDateWindow(state.date);
-
-      if (
-        !force &&
-        unsubSchedules &&
-        unsubLogs &&
-        activeSyncWindow.minDate &&
-        state.date >= shiftDateStr(activeSyncWindow.minDate, 1) &&
-        state.date <= activeSyncWindow.maxDate
-      ) {
-        return;
+    // Rentang data yang dibutuhkan, dipisah per peran:
+    // - Staf/Admin: minggu yang dilihat (Senin-Minggu) + 1 hari sebelumnya.
+    // - Operator: jadwal kemarin-hari ini-besok; laporan hanya tanggal yang dilihat
+    //   (satu minggu penuh hanya bila Riwayat mode Minggu sedang dibuka).
+    function getDesiredWindows() {
+      const isOp = state.user && state.user.role === "Operator";
+      const wk = getWeekPeriodInfo(state.date);
+      if (!isOp) {
+        const win = { minDate: shiftDateStr(wk.startDate, -1), maxDate: wk.endDate };
+        return { sched: win, logs: win };
       }
+      const weeklyHistory = state.activeTab === "rekap" && state.rekapPeriodMode === "weekly";
+      return {
+        sched: { minDate: shiftDateStr(state.date, -1), maxDate: shiftDateStr(state.date, 1) },
+        logs: weeklyHistory ? { minDate: wk.startDate, maxDate: wk.endDate } : { minDate: state.date, maxDate: state.date }
+      };
+    }
 
-      stopWindowedListeners();
-      activeSyncWindow = { minDate, maxDate };
+    function sameSyncWindow(a, b) {
+      return a.minDate === b.minDate && a.maxDate === b.maxDate;
+    }
 
+    function subscribeSchedules(win) {
+      if (typeof unsubSchedules === "function") unsubSchedules();
+      activeSchedWindow = win;
+      const { minDate, maxDate } = win;
       const schedQuery = fb.query(
         fb.collection(db, "schedules"),
         fb.where("date", ">=", minDate),
         fb.where("date", "<=", maxDate)
       );
-
       unsubSchedules = fb.onSnapshot(schedQuery, snap => {
         state.dbError = "";
         const nextMap = {};
@@ -5981,13 +5989,17 @@
         }
         if (state.user && !hasAnyOpenModal()) render();
       }, err => handleSnapshotError("schedules", err));
+    }
 
+    function subscribeLogs(win) {
+      if (typeof unsubLogs === "function") unsubLogs();
+      activeLogsWindow = win;
+      const { minDate, maxDate } = win;
       const logsQuery = fb.query(
         fb.collection(db, "logs"),
         fb.where("date", ">=", minDate),
         fb.where("date", "<=", maxDate)
       );
-
       unsubLogs = fb.onSnapshot(logsQuery, snap => {
         const outsideWindow = (state.logs || []).filter(l => l && (l.date < minDate || l.date > maxDate));
         const insideWindow = [];
@@ -5998,6 +6010,14 @@
         saveLocalBackup();
         if (state.user && !hasAnyOpenModal()) render();
       }, err => handleSnapshotError("logs", err));
+    }
+
+    // Dipasang ulang hanya bila rentang yang dibutuhkan berubah
+    function subscribeWindowedCollections(force = false) {
+      if (!db || !fb || document.hidden || !state.user) return;
+      const want = getDesiredWindows();
+      if (force || !unsubSchedules || !sameSyncWindow(activeSchedWindow, want.sched)) subscribeSchedules(want.sched);
+      if (force || !unsubLogs || !sameSyncWindow(activeLogsWindow, want.logs)) subscribeLogs(want.logs);
     }
 
     function ensureDateInSyncWindow() {
