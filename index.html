@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="app-version" content="2026-12-15-a" />
+  <meta name="app-version" content="2026-12-18-a" />
   <title>PRINTING - Manajemen Produksi</title>
   <script>
     // Diagnostik: tampilkan error milik aplikasi di layar (berguna di ponsel tanpa console).
@@ -160,10 +160,11 @@
     }));
 
     const ROTARI_MACHINES = [
-      { id: "RTR-01", shortCode: "RTR 1", name: "AS RODA (CL)", line: "Rotari" },
-      { id: "RTR-02", shortCode: "RTR 2", name: "FRICTION (CL)", line: "Rotari" },
-      { id: "RTR-03", shortCode: "RTR 3", name: "AS RODA (KK)", line: "Rotari" },
-      { id: "RTR-04", shortCode: "RTR 4", name: "RC & AS RODA HEAVY (ALI)", line: "Rotari" }
+      { id: "RTR-05", shortCode: "RTR 1", name: "RODA KAWAT (CL)", line: "Rotari" },
+      { id: "RTR-01", shortCode: "RTR 2", name: "AS RODA (CL)", line: "Rotari" },
+      { id: "RTR-02", shortCode: "RTR 3", name: "FRICTION (CL)", line: "Rotari" },
+      { id: "RTR-03", shortCode: "RTR 4", name: "AS RODA (KK)", line: "Rotari" },
+      { id: "RTR-04", shortCode: "RTR 5", name: "RC & AS RODA HEAVY (ALI)", line: "Rotari" }
     ];
 
     const ASSEMBLY_DIVISIONS = ["ALI", "KK", "ST", "OK", "CL"];
@@ -4423,6 +4424,8 @@
 
       return `
         <div class="space-y-3">
+          ${isAdmin ? renderReadCounterCard() : ""}
+
           <div class="bg-white p-1 rounded-2xl border border-[#dbdbdb]/80 grid grid-cols-2 gap-1">
             <button type="button" onclick="setFilter('masterSubTab', 'karyawan')"
               class="py-2 rounded-xl text-xs font-extrabold transition ${state.masterSubTab === 'karyawan' ? 'bg-[#0095f6] text-white' : 'text-slate-600'}">
@@ -5834,6 +5837,66 @@
       `;
     }
 
+    // --- PENCACAH BACAAN FIRESTORE (perkiraan, per perangkat, per hari) ---
+    const READ_STATS_KEY = "printing_read_stats_v1";
+    function freshReadStats() {
+      return { day: getLocalTodayStr(), schedules: 0, logs: 0, master: 0, opens: 0, since: Date.now() };
+    }
+    function loadReadStats() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(READ_STATS_KEY) || "null");
+        if (raw && raw.day === getLocalTodayStr()) return raw;
+      } catch (e) {}
+      return freshReadStats();
+    }
+    let readStats = loadReadStats();
+
+    function addReads(kind, n) {
+      if (!n) return;
+      if (readStats.day !== getLocalTodayStr()) readStats = freshReadStats();
+      readStats[kind] = (readStats[kind] || 0) + n;
+      try { localStorage.setItem(READ_STATS_KEY, JSON.stringify(readStats)); } catch (e) {}
+    }
+
+    // Snapshot pertama dihitung seluruh dokumen; berikutnya hanya dokumen yang berubah
+    function snapReadCount(snap, isFirst) {
+      if (isFirst) return snap.size;
+      try { return typeof snap.docChanges === "function" ? snap.docChanges().length : snap.size; } catch (e) { return snap.size; }
+    }
+
+    function resetReadStats() {
+      readStats = freshReadStats();
+      try { localStorage.setItem(READ_STATS_KEY, JSON.stringify(readStats)); } catch (e) {}
+      render();
+    }
+
+    function renderReadCounterCard() {
+      const fmt = n => Number(n || 0).toLocaleString("id-ID");
+      const total = readStats.schedules + readStats.logs + readStats.master;
+      const since = new Date(readStats.since);
+      const hh = String(since.getHours()).padStart(2, "0") + ":" + String(since.getMinutes()).padStart(2, "0");
+      const cell = (label, n) => `
+        <div class="rounded-xl bg-slate-50 py-2">
+          <div class="text-sm font-black text-slate-900">${fmt(n)}</div>
+          <div class="text-[10.5px] font-semibold text-slate-500">${label}</div>
+        </div>`;
+      return `
+        <div class="bg-white rounded-2xl border border-[#dbdbdb]/80 p-3 space-y-2">
+          <div class="flex items-center justify-between">
+            <div class="text-xs font-extrabold uppercase text-slate-800">Perkiraan Bacaan Perangkat Ini</div>
+            <button type="button" onclick="resetReadStats()" class="text-[11px] font-extrabold text-[#0095f6]">Reset</button>
+          </div>
+          <div class="text-lg font-black text-slate-900 leading-tight">${fmt(total)} <span class="text-xs font-bold text-slate-500">dokumen sejak ${hh} • ${fmt(readStats.opens)}x buka</span></div>
+          <div class="grid grid-cols-3 gap-2 text-center">
+            ${cell("Jadwal", readStats.schedules)}
+            ${cell("Laporan", readStats.logs)}
+            ${cell("Master", readStats.master)}
+          </div>
+          <div class="text-[10.5px] text-slate-400">Hanya menghitung perangkat ini pada hari ini. Kuota Firestore dihitung dari semua perangkat.</div>
+        </div>
+      `;
+    }
+
     // --- KONEKSI FIREBASE REAL-TIME (HEMAT KUOTA READS) ---
     let unsubSchedules = null;
     let unsubLogs = null;
@@ -5938,17 +6001,10 @@
       }
     }
 
-    // Rentang data yang dibutuhkan, dipisah per peran:
-    // - Staf/Admin: minggu yang dilihat (Senin-Minggu) + 1 hari sebelumnya.
-    // - Operator: jadwal kemarin-hari ini-besok; laporan hanya tanggal yang dilihat
-    //   (satu minggu penuh hanya bila Riwayat mode Minggu sedang dibuka).
+    // Rentang data yang dibutuhkan (semua peran): jadwal kemarin-hari ini-besok;
+    // laporan hanya tanggal yang dilihat, kecuali Rekap mode Minggu sedang dibuka (satu minggu penuh).
     function getDesiredWindows() {
-      const isOp = state.user && state.user.role === "Operator";
       const wk = getWeekPeriodInfo(state.date);
-      if (!isOp) {
-        const win = { minDate: shiftDateStr(wk.startDate, -1), maxDate: wk.endDate };
-        return { sched: win, logs: win };
-      }
       const weeklyHistory = state.activeTab === "rekap" && state.rekapPeriodMode === "weekly";
       return {
         sched: { minDate: shiftDateStr(state.date, -1), maxDate: shiftDateStr(state.date, 1) },
@@ -5969,7 +6025,10 @@
         fb.where("date", ">=", minDate),
         fb.where("date", "<=", maxDate)
       );
+      let firstSched = true;
       unsubSchedules = fb.onSnapshot(schedQuery, snap => {
+        addReads("schedules", snapReadCount(snap, firstSched));
+        firstSched = false;
         state.dbError = "";
         const nextMap = {};
         Object.keys(state.schedules || {}).forEach(k => {
@@ -6000,7 +6059,10 @@
         fb.where("date", ">=", minDate),
         fb.where("date", "<=", maxDate)
       );
+      let firstLogs = true;
       unsubLogs = fb.onSnapshot(logsQuery, snap => {
+        addReads("logs", snapReadCount(snap, firstLogs));
+        firstLogs = false;
         const outsideWindow = (state.logs || []).filter(l => l && (l.date < minDate || l.date > maxDate));
         const insideWindow = [];
         snap.forEach(d => insideWindow.push({ id: d.id, ...d.data() }));
@@ -6034,7 +6096,8 @@
           fb.getDocs(fb.collection(db, "targets"))
         ]);
 
-        if (fallbackTimer) clearTimeout(fallbackTimer);
+        if (fallbackTimer) { clearTimeout(fallbackTimer); addReads("opens", 1); }
+        addReads("master", opsSnap.size + setupsSnap.size + tgtSnap.size);
         state.dbError = "";
 
         const opsList = [];
