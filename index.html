@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="app-version" content="2026-12-23-a" />
+  <meta name="app-version" content="2026-12-24-a" />
   <title>PRINTING - Manajemen Produksi</title>
   <script>
     // Diagnostik: tampilkan error milik aplikasi di layar (berguna di ponsel tanpa console).
@@ -1269,12 +1269,6 @@
         movedInInfo: existing.movedInInfo || null,
         movedOutInfo: existing.movedOutInfo || null
       };
-      render();
-    }
-
-    function adjustCellHelper(delta) {
-      if (!state.cellModal) return;
-      state.cellModal.helperCount = Math.max(0, Math.min(5, Number(state.cellModal.helperCount || 0) + delta));
       render();
     }
 
@@ -4912,14 +4906,6 @@
                 <label class="text-xs font-bold text-slate-600">Operator (${esc(m.group)})</label>
                 <span class="text-[10px] font-bold text-slate-400">${availableOps.length}/${totalGroupOps} tersedia</span>
               </div>
-              <div class="flex items-center justify-between mb-2 px-3 py-2 rounded-xl bg-sky-50">
-                <span class="text-xs font-bold text-sky-800">+ OP Perbantuan tambahan (tanpa nama)</span>
-                <div class="flex items-center gap-2">
-                  <button type="button" onclick="adjustCellHelper(-1)" class="w-8 h-8 rounded-lg bg-white font-black text-slate-700">−</button>
-                  <span class="w-6 text-center text-sm font-black text-sky-700">${Number(m.helperCount || 0)}</span>
-                  <button type="button" onclick="adjustCellHelper(1)" class="w-8 h-8 rounded-lg bg-white font-black text-slate-700">+</button>
-                </div>
-              </div>
               <select onchange="state.cellModal.operatorId = this.value"
                 class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
                 <option value="">-- Belum Ada Operator --</option>
@@ -6040,9 +6026,13 @@
     function getDesiredWindows() {
       const wk = getWeekPeriodInfo(state.date);
       const weeklyHistory = state.activeTab === "rekap" && state.rekapPeriodMode === "weekly";
+      const week = { minDate: wk.startDate, maxDate: wk.endDate };
+      // Setelah laporan satu minggu dimuat, jendela itu dibiarkan aktif selama tanggal masih
+      // di minggu yang sama, jadi bolak-balik tab Jadwal/Laporan tidak membaca ulang.
+      const weekStillActive = activeLogsWindow.minDate === week.minDate && activeLogsWindow.maxDate === week.maxDate;
       return {
         sched: { minDate: shiftDateStr(state.date, -1), maxDate: state.date },
-        logs: weeklyHistory ? { minDate: wk.startDate, maxDate: wk.endDate } : { minDate: state.date, maxDate: state.date }
+        logs: (weeklyHistory || weekStillActive) ? week : { minDate: state.date, maxDate: state.date }
       };
     }
 
