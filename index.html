@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="app-version" content="2026-12-18-b" />
+  <meta name="app-version" content="2026-12-23-a" />
   <title>PRINTING - Manajemen Produksi</title>
   <script>
     // Diagnostik: tampilkan error milik aplikasi di layar (berguna di ponsel tanpa console).
@@ -574,6 +574,7 @@
       if (!db || !fb) return;
       try {
         await fb.setDoc(fb.doc(db, colName, docId), payload, { merge: true });
+        if (MASTER_COLLECTIONS.includes(colName)) bumpMasterMarker();
       } catch (err) {
         console.error("Firestore save error:", err);
         notifySyncError();
@@ -585,6 +586,7 @@
       if (!db || !fb) return;
       try {
         await fb.deleteDoc(fb.doc(db, colName, docId));
+        if (MASTER_COLLECTIONS.includes(colName)) bumpMasterMarker();
       } catch (err) {
         console.error("Firestore delete error:", err);
         notifySyncError();
@@ -610,6 +612,7 @@
           }
           await batch.commit();
         }
+        if (ops.some(op => MASTER_COLLECTIONS.includes(op.col))) bumpMasterMarker();
       } catch (err) {
         console.error("Firestore batch error:", err);
         notifySyncError();
@@ -1053,6 +1056,10 @@
       const matches = findMatchingUsers(val);
       const single = matches.length === 1 ? matches[0] : null;
       state.loginSelectedUser = single;
+      if (matches.length === 0 && String(val || "").trim().length >= 3 && db && fb && Date.now() - lastLoginRefresh > 60 * 1000) {
+        lastLoginRefresh = Date.now();
+        refreshOperatorsOnly().then(() => { if (!state.user && state.loginQuery === val) handleLoginNameInput(val); });
+      }
 
       const pinWrapper = document.getElementById("loginPinWrapper");
       const pinInput = document.getElementById("loginPinInput");
@@ -1250,8 +1257,9 @@
         group,
         unitId: unit.id,
         unitName: unit.name,
-        operatorId: existing.operatorId ? String(existing.operatorId).trim() : (!existing.operatorId && existing.operatorNameRaw ? "__RAW__" : ""),
+        operatorId: existing.operatorId ? String(existing.operatorId).trim() : (existing.operatorNameRaw === "OP PERBANTUAN" ? "__BANTUAN__" : (existing.operatorNameRaw ? "__RAW__" : "")),
         operatorNameRaw: existing.operatorNameRaw || "",
+        helperCount: Number(existing.helperCount || 0),
         assemblyDiv: existing.assemblyDiv || "",
         assemblyDivFilter: existing.assemblyDiv || "ALL",
         item: existing.item || "",
@@ -1261,6 +1269,12 @@
         movedInInfo: existing.movedInInfo || null,
         movedOutInfo: existing.movedOutInfo || null
       };
+      render();
+    }
+
+    function adjustCellHelper(delta) {
+      if (!state.cellModal) return;
+      state.cellModal.helperCount = Math.max(0, Math.min(5, Number(state.cellModal.helperCount || 0) + delta));
       render();
     }
 
@@ -1416,7 +1430,10 @@
 
       let resolvedOpId = "";
       let resolvedOpNameRaw = "";
-      if (m.operatorId === "__RAW__") {
+      if (m.operatorId === "__BANTUAN__") {
+        resolvedOpId = "";
+        resolvedOpNameRaw = "OP PERBANTUAN";
+      } else if (m.operatorId === "__RAW__") {
         resolvedOpId = "";
         resolvedOpNameRaw = String(m.operatorNameRaw || "").trim();
       } else if (m.operatorId) {
@@ -1425,7 +1442,7 @@
         resolvedOpNameRaw = opObj ? opObj.name : String(m.operatorNameRaw || "").trim();
       }
 
-      if (!cleanItem && !finalInstruction && !cleanNote && !resolvedOpId && !resolvedOpNameRaw && finalStatus === "Running" && !m.movedInInfo && !m.movedOutInfo) {
+      if (!cleanItem && !finalInstruction && !cleanNote && !resolvedOpId && !resolvedOpNameRaw && !(Number(m.helperCount) > 0) && finalStatus === "Running" && !m.movedInInfo && !m.movedOutInfo) {
         delete state.schedules[m.docId];
         state.cellModal = null;
         render();
@@ -1443,6 +1460,7 @@
         unitName: m.unitName,
         operatorId: resolvedOpId,
         operatorNameRaw: resolvedOpNameRaw,
+        helperCount: Math.max(0, Math.min(5, Number(m.helperCount) || 0)),
         assemblyDiv: resolvedAssemblyDiv,
         item: cleanItem,
         instruction: finalInstruction,
@@ -2928,7 +2946,7 @@
           sc => sc.item || sc.operatorId || sc.status === "Setup" || sc.status === "OFF"
         ).length;
         const needOpCount = divSchedules.filter(
-          sc => sc.item && sc.status !== "OFF" && !sc.operatorId && !sc.operatorNameRaw
+          sc => sc.item && sc.status !== "OFF" && !sc.operatorId && !sc.operatorNameRaw && !(sc.helperCount > 0)
         ).length;
         const okTotal = state.logs
           .filter(l => l.date === state.date && l.division === state.division)
@@ -3131,7 +3149,7 @@
                         const opObj = sc && sc.operatorId ? state.operators.find(o => sameId(o.id, sc.operatorId)) : null;
                         const opName = opObj ? opObj.name : (sc && sc.operatorNameRaw ? sc.operatorNameRaw : "");
                         const setupFlag = isScheduleSetup(sc);
-                        const needsOp = Boolean(sc && sc.item && sc.status !== "OFF" && !opName);
+                        const needsOp = Boolean(sc && sc.item && sc.status !== "OFF" && !opName && !(sc.helperCount > 0));
                         const moveInfo = getScheduleMoveDisplay(sc);
                         const hasBodyContent = Boolean(sc && (sc.item || sc.instruction || moveInfo.cleanNote || moveInfo.movedIn));
 
@@ -3181,7 +3199,9 @@
                                   ` : ""}
                                 ` : ""}
                                 ${opName ? `
-                                  <div class="text-[8.5px] font-extrabold text-slate-700 truncate">${esc(opName)}</div>
+                                  <div class="text-[8.5px] font-extrabold text-slate-700 truncate">${esc(opName === "OP PERBANTUAN" ? "OP Bantuan" : opName)}${sc.helperCount > 0 ? ` +${sc.helperCount} OP` : ""}</div>
+                                ` : (sc && sc.helperCount > 0) ? `
+                                  <div class="text-[8.5px] font-extrabold text-sky-700 truncate">+${sc.helperCount} OP Bantuan</div>
                                 ` : needsOp ? `
                                   <div class="text-[8px] font-extrabold text-amber-600">+ Isi Op</div>
                                 ` : `
@@ -3332,7 +3352,9 @@
       const sc = state.schedules[getScheduleDocId(state.date, state.division, myShift, unit.id)];
       const opObj = sc && sc.operatorId ? state.operators.find(o => sameId(o.id, sc.operatorId)) : null;
       const opName = opObj ? opObj.name : (sc && sc.operatorNameRaw ? sc.operatorNameRaw : "");
-      const firstName = String(opName || "").trim().split(/\s+/)[0];
+      const baseName = opName === "OP PERBANTUAN" ? "OP Bantuan" : String(opName || "").trim().split(/\s+/)[0];
+      const helperN = sc && sc.helperCount > 0 ? Number(sc.helperCount) : 0;
+      const firstName = helperN ? (baseName ? baseName + " +" + helperN : "+" + helperN + " OP") : baseName;
       const isMe = isMyScheduleCell(sc, u, uNameLower);
       const off = sc && sc.status === "OFF";
       const setup = isScheduleSetup(sc);
@@ -4890,9 +4912,18 @@
                 <label class="text-xs font-bold text-slate-600">Operator (${esc(m.group)})</label>
                 <span class="text-[10px] font-bold text-slate-400">${availableOps.length}/${totalGroupOps} tersedia</span>
               </div>
+              <div class="flex items-center justify-between mb-2 px-3 py-2 rounded-xl bg-sky-50">
+                <span class="text-xs font-bold text-sky-800">+ OP Perbantuan tambahan (tanpa nama)</span>
+                <div class="flex items-center gap-2">
+                  <button type="button" onclick="adjustCellHelper(-1)" class="w-8 h-8 rounded-lg bg-white font-black text-slate-700">−</button>
+                  <span class="w-6 text-center text-sm font-black text-sky-700">${Number(m.helperCount || 0)}</span>
+                  <button type="button" onclick="adjustCellHelper(1)" class="w-8 h-8 rounded-lg bg-white font-black text-slate-700">+</button>
+                </div>
+              </div>
               <select onchange="state.cellModal.operatorId = this.value"
                 class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#fafafa] text-xs font-bold">
                 <option value="">-- Belum Ada Operator --</option>
+                <option value="__BANTUAN__" ${m.operatorId === "__BANTUAN__" ? "selected" : ""}>➕ OP Perbantuan (tanpa nama)</option>
                 ${(m.operatorNameRaw && (!m.operatorId || m.operatorId === "__RAW__")) ? `
                   <option value="__RAW__" selected>${esc(m.operatorNameRaw)} (Teks Jadwal)</option>
                 ` : ""}
@@ -5894,6 +5925,7 @@
             ${cell("Laporan", readStats.logs)}
             ${cell("Master", readStats.master)}
           </div>
+          <div class="text-[10.5px] text-slate-500">Master: salinan ponsel${masterMeta.fetchedAt ? " (diperbarui " + String(new Date(masterMeta.fetchedAt).getHours()).padStart(2, "0") + ":" + String(new Date(masterMeta.fetchedAt).getMinutes()).padStart(2, "0") + ")" : ""} • penanda perubahan: ${masterMarkerStatus || "menunggu"}</div>
           <div class="text-[10.5px] text-slate-400">Hanya menghitung perangkat ini pada hari ini. Kuota Firestore dihitung dari semua perangkat.</div>
         </div>
       `;
@@ -6003,13 +6035,13 @@
       }
     }
 
-    // Rentang data yang dibutuhkan (semua peran): jadwal kemarin-hari ini-besok;
+    // Rentang data yang dibutuhkan (semua peran): jadwal kemarin dan hari ini (besok dimuat saat tanggal digeser);
     // laporan hanya tanggal yang dilihat, kecuali Rekap mode Minggu sedang dibuka (satu minggu penuh).
     function getDesiredWindows() {
       const wk = getWeekPeriodInfo(state.date);
       const weeklyHistory = state.activeTab === "rekap" && state.rekapPeriodMode === "weekly";
       return {
-        sched: { minDate: shiftDateStr(state.date, -1), maxDate: shiftDateStr(state.date, 1) },
+        sched: { minDate: shiftDateStr(state.date, -1), maxDate: state.date },
         logs: weeklyHistory ? { minDate: wk.startDate, maxDate: wk.endDate } : { minDate: state.date, maxDate: state.date }
       };
     }
@@ -6088,6 +6120,92 @@
       subscribeWindowedCollections(false);
     }
 
+    // --- CACHE DATA MASTER (karyawan, target, setup mesin) ---
+    // Disimpan di ponsel & diperbarui hanya bila: (a) penanda versi master berubah (admin mengubah data),
+    // (b) salinan lebih tua dari 6 jam, atau (c) tombol "Segarkan Server" ditekan.
+    const MASTER_META_KEY = "printing_master_meta_v1";
+    const MASTER_TTL_MS = 6 * 60 * 60 * 1000;
+    const MASTER_COLLECTIONS = ["operators", "targets", "machine_setups"];
+    let masterMeta = (() => {
+      try { return JSON.parse(localStorage.getItem(MASTER_META_KEY) || "{}") || {}; } catch (e) { return {}; }
+    })();
+    let masterMarkerStatus = "";
+    let unsubMarker = null;
+    let lastLoginRefresh = 0;
+
+    function saveMasterMeta() {
+      try { localStorage.setItem(MASTER_META_KEY, JSON.stringify(masterMeta)); } catch (e) {}
+    }
+
+    function masterCacheFresh() {
+      return !!(masterMeta.fetchedAt && (Date.now() - masterMeta.fetchedAt) < MASTER_TTL_MS && (state.operators || []).length > 0);
+    }
+
+    async function initMasterData(fallbackTimer) {
+      if (masterCacheFresh()) {
+        if (fallbackTimer) clearTimeout(fallbackTimer);
+        addReads("opens", 1);
+        state.operatorsLoading = false;
+        state.dbError = "";
+        if (!hasAnyOpenModal()) render();
+      } else {
+        await fetchMasterCollectionsOnce(fallbackTimer);
+      }
+      watchMasterMarker();
+    }
+
+    // Satu dokumen kecil (meta/master) menandai kapan data master terakhir diubah.
+    function watchMasterMarker() {
+      if (unsubMarker || !db || !fb || !fb.onSnapshot) return;
+      try {
+        unsubMarker = fb.onSnapshot(fb.doc(db, "meta", "master"), snap => {
+          addReads("master", 1);
+          masterMarkerStatus = "aktif";
+          if (!snap.exists()) {
+            if (masterMeta.marker === undefined) { masterMeta.marker = 0; saveMasterMeta(); }
+            return;
+          }
+          const v = Number((snap.data() || {}).v || 0);
+          if (masterMeta.marker === undefined) { masterMeta.marker = v; saveMasterMeta(); return; }
+          if (v && v !== masterMeta.marker) {
+            masterMeta.marker = v;
+            saveMasterMeta();
+            fetchMasterCollectionsOnce();
+          }
+        }, err => {
+          masterMarkerStatus = "tidak aktif";
+          unsubMarker = null;
+          console.warn("Penanda master tidak tersedia:", err);
+        });
+      } catch (e) {
+        masterMarkerStatus = "tidak aktif";
+      }
+    }
+
+    async function bumpMasterMarker() {
+      if (!db || !fb) return;
+      const v = Date.now();
+      masterMeta.marker = v;
+      saveMasterMeta();
+      try {
+        await fb.setDoc(fb.doc(db, "meta", "master"), { v }, { merge: true });
+      } catch (e) {
+        masterMarkerStatus = "tidak aktif";
+      }
+    }
+
+    // Segarkan hanya daftar karyawan (dipakai saat nama yang dicari di layar login tidak ditemukan)
+    async function refreshOperatorsOnly() {
+      if (!db || !fb) return;
+      try {
+        const snap = await fb.getDocs(fb.collection(db, "operators"));
+        addReads("master", snap.size);
+        const list = [];
+        snap.forEach(d => list.push(normalizeOperatorRecord(d.id, d.data())));
+        applyLoadedOperators(list);
+      } catch (e) {}
+    }
+
     // Muat data master sekali baca (getDocs) agar tidak membebani kuota reads real-time
     async function fetchMasterCollectionsOnce(fallbackTimer = null) {
       if (!db || !fb) return;
@@ -6114,6 +6232,8 @@
         tgtSnap.forEach(d => tgtList.push({ id: d.id, ...d.data() }));
         state.targets = tgtList;
 
+        masterMeta.fetchedAt = Date.now();
+        saveMasterMeta();
         saveLocalBackup();
         if (state.user && !hasAnyOpenModal()) render();
       } catch (err) {
@@ -6139,7 +6259,7 @@
       } else if (db && fb) {
         if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
         subscribeWindowedCollections(false);
-        if (hiddenAtTimestamp && Date.now() - hiddenAtTimestamp > 30 * 60 * 1000) {
+        if (hiddenAtTimestamp && !masterCacheFresh()) {
           fetchMasterCollectionsOnce();
         }
         hiddenAtTimestamp = 0;
@@ -6194,7 +6314,7 @@
         state.dbConnected = true;
         state.dbError = "";
 
-        await fetchMasterCollectionsOnce(fallbackTimer);
+        await initMasterData(fallbackTimer);
         subscribeWindowedCollections(true);
       } catch (err) {
         console.error("Init Firebase gagal:", err);
