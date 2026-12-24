@@ -574,7 +574,7 @@
       if (!db || !fb) return;
       try {
         await fb.setDoc(fb.doc(db, colName, docId), payload, { merge: true });
-        if (MASTER_COLLECTIONS.includes(colName)) bumpMasterMarker();
+        if (MASTER_COLLECTIONS.includes(colName)) bumpMasterMarker([colName]);
       } catch (err) {
         console.error("Firestore save error:", err);
         notifySyncError();
@@ -586,7 +586,7 @@
       if (!db || !fb) return;
       try {
         await fb.deleteDoc(fb.doc(db, colName, docId));
-        if (MASTER_COLLECTIONS.includes(colName)) bumpMasterMarker();
+        if (MASTER_COLLECTIONS.includes(colName)) bumpMasterMarker([colName]);
       } catch (err) {
         console.error("Firestore delete error:", err);
         notifySyncError();
@@ -612,7 +612,8 @@
           }
           await batch.commit();
         }
-        if (ops.some(op => MASTER_COLLECTIONS.includes(op.col))) bumpMasterMarker();
+        const touchedMaster = [...new Set(ops.map(op => op.col).filter(c => MASTER_COLLECTIONS.includes(c)))];
+        if (touchedMaster.length > 0) bumpMasterMarker(touchedMaster);
       } catch (err) {
         console.error("Firestore batch error:", err);
         notifySyncError();
@@ -1189,6 +1190,7 @@
       state.loginError = "";
       state.operatorManualDivOverride = false;
       saveSession(state.user);
+      watchMasterMarker();
       if (state.user.role === "Operator") {
         autoFocusOperatorDivision(true);
       }
@@ -6021,6 +6023,7 @@
         unsubLogs();
         unsubLogs = null;
       }
+      stopMasterMarkerListener();
     }
 
     // Rentang data yang dibutuhkan (semua peran): jadwal kemarin dan hari ini (besok dimuat saat tanggal digeser);
@@ -6111,17 +6114,29 @@
     }
 
     // --- CACHE DATA MASTER (karyawan, target, setup mesin) ---
-    // Disimpan di ponsel & diperbarui hanya bila: (a) penanda versi master berubah (admin mengubah data),
-    // (b) salinan lebih tua dari 6 jam, atau (c) tombol "Segarkan Server" ditekan.
+    // Disimpan di ponsel & diperbarui hanya bila: (a) penanda versi daftar terkait berubah (admin mengubah data),
+    // (b) salinan lebih tua dari 24 jam, atau (c) tombol "Segarkan Server" ditekan.
     const MASTER_META_KEY = "printing_master_meta_v1";
-    const MASTER_TTL_MS = 6 * 60 * 60 * 1000;
+    const MASTER_TTL_MS = 24 * 60 * 60 * 1000;
     const MASTER_COLLECTIONS = ["operators", "targets", "machine_setups"];
+    const MASTER_MARKER_FIELDS = {
+      operators: "v_operators",
+      targets: "v_targets",
+      machine_setups: "v_machine_setups"
+    };
     let masterMeta = (() => {
       try { return JSON.parse(localStorage.getItem(MASTER_META_KEY) || "{}") || {}; } catch (e) { return {}; }
     })();
     let masterMarkerStatus = "";
     let unsubMarker = null;
     let lastLoginRefresh = 0;
+    const masterInFlightCols = new Set();
+
+    function normalizeMasterCols(colNames) {
+      const raw = Array.isArray(colNames) ? colNames : (colNames ? [colNames] : MASTER_COLLECTIONS);
+      const valid = [...new Set(raw.filter(c => MASTER_COLLECTIONS.includes(c)))];
+      return valid.length > 0 ? valid : [...MASTER_COLLECTIONS];
+    }
 
     function saveMasterMeta() {
       try { localStorage.setItem(MASTER_META_KEY, JSON.stringify(masterMeta)); } catch (e) {}
@@ -6129,6 +6144,14 @@
 
     function masterCacheFresh() {
       return !!(masterMeta.fetchedAt && (Date.now() - masterMeta.fetchedAt) < MASTER_TTL_MS && (state.operators || []).length > 0);
+    }
+
+    function stopMasterMarkerListener() {
+      if (typeof unsubMarker === "function") {
+        unsubMarker();
+        unsubMarker = null;
+      }
+      masterMarkerStatus = "dijeda";
     }
 
     async function initMasterData(fallbackTimer) {
@@ -6141,26 +6164,83 @@
       } else {
         await fetchMasterCollectionsOnce(fallbackTimer);
       }
-      watchMasterMarker();
+      if (state.user) watchMasterMarker();
     }
 
-    // Satu dokumen kecil (meta/master) menandai kapan data master terakhir diubah.
+    // Satu dokumen kecil (meta/master) menandai kapan tiap daftar master terakhir diubah.
     function watchMasterMarker() {
-      if (unsubMarker || !db || !fb || !fb.onSnapshot) return;
+      if (!state.user || unsubMarker || !db || !fb || !fb.onSnapshot) return;
       try {
         unsubMarker = fb.onSnapshot(fb.doc(db, "meta", "master"), snap => {
           addReads("master", 1);
           masterMarkerStatus = "aktif";
           if (!snap.exists()) {
-            if (masterMeta.marker === undefined) { masterMeta.marker = 0; saveMasterMeta(); }
+            if (masterMeta.marker === undefined) masterMeta.marker = 0;
+            if (!masterMeta.markers || typeof masterMeta.markers !== "object") masterMeta.markers = {};
+            saveMasterMeta();
             return;
           }
-          const v = Number((snap.data() || {}).v || 0);
-          if (masterMeta.marker === undefined) { masterMeta.marker = v; saveMasterMeta(); return; }
-          if (v && v !== masterMeta.marker) {
-            masterMeta.marker = v;
+          const data = snap.data() || {};
+          const remoteV = Number(data.v || 0);
+          if (!masterMeta.markers || typeof masterMeta.markers !== "object") {
+            const hadLegacyMarker = masterMeta.marker !== undefined;
+            const prevLegacyMarker = masterMeta.marker;
+            const seeded = {};
+            for (const col of MASTER_COLLECTIONS) {
+              seeded[col] = Number(data[MASTER_MARKER_FIELDS[col]] || 0);
+            }
+            if (hadLegacyMarker && remoteV && remoteV !== prevLegacyMarker) {
+              fetchMasterCollectionsOnce(null, MASTER_COLLECTIONS).then(ok => {
+                if (!ok) return;
+                masterMeta.markers = seeded;
+                masterMeta.marker = remoteV;
+                saveMasterMeta();
+              });
+              return;
+            }
+            masterMeta.markers = seeded;
+            masterMeta.marker = remoteV;
             saveMasterMeta();
-            fetchMasterCollectionsOnce();
+            return;
+          }
+          const changedCols = [];
+          let seededMissing = false;
+          for (const col of MASTER_COLLECTIONS) {
+            const remoteVal = Number(data[MASTER_MARKER_FIELDS[col]] || 0);
+            const localVal = masterMeta.markers[col];
+            if (localVal === undefined) {
+              masterMeta.markers[col] = remoteVal;
+              seededMissing = true;
+            } else if (remoteVal && remoteVal !== localVal) {
+              changedCols.push(col);
+            }
+          }
+          if (changedCols.length > 0) {
+            const nextMarkers = {};
+            for (const col of changedCols) {
+              nextMarkers[col] = Number(data[MASTER_MARKER_FIELDS[col]] || 0);
+            }
+            if (seededMissing) saveMasterMeta();
+            fetchMasterCollectionsOnce(null, changedCols).then(ok => {
+              if (!ok) return;
+              if (!masterMeta.markers || typeof masterMeta.markers !== "object") masterMeta.markers = {};
+              for (const col of changedCols) {
+                masterMeta.markers[col] = nextMarkers[col];
+              }
+              if (remoteV) masterMeta.marker = remoteV;
+              saveMasterMeta();
+            });
+          } else if (remoteV && masterMeta.marker !== undefined && remoteV !== masterMeta.marker) {
+            // Hanya penanda lama berubah (edit dari aplikasi versi lama di branch main)
+            if (seededMissing) saveMasterMeta();
+            fetchMasterCollectionsOnce(null, MASTER_COLLECTIONS).then(ok => {
+              if (!ok) return;
+              masterMeta.marker = remoteV;
+              saveMasterMeta();
+            });
+          } else if (seededMissing || masterMeta.marker === undefined) {
+            if (masterMeta.marker === undefined) masterMeta.marker = remoteV;
+            saveMasterMeta();
           }
         }, err => {
           masterMarkerStatus = "tidak aktif";
@@ -6172,15 +6252,41 @@
       }
     }
 
-    async function bumpMasterMarker() {
+    async function bumpMasterMarker(colNames = MASTER_COLLECTIONS) {
       if (!db || !fb) return;
+      const cols = normalizeMasterCols(colNames);
       const v = Date.now();
+      const payload = { v };
+      if (!masterMeta.markers || typeof masterMeta.markers !== "object") masterMeta.markers = {};
+      const prevMarker = masterMeta.marker;
+      const prevMarkers = {};
       masterMeta.marker = v;
+      for (const col of cols) {
+        prevMarkers[col] = masterMeta.markers[col];
+        payload[MASTER_MARKER_FIELDS[col]] = v;
+        masterMeta.markers[col] = v;
+      }
       saveMasterMeta();
       try {
-        await fb.setDoc(fb.doc(db, "meta", "master"), { v }, { merge: true });
+        await fb.setDoc(fb.doc(db, "meta", "master"), payload, { merge: true });
       } catch (e) {
         masterMarkerStatus = "tidak aktif";
+        let reverted = false;
+        if (masterMeta.marker === v) {
+          if (prevMarker === undefined) delete masterMeta.marker;
+          else masterMeta.marker = prevMarker;
+          reverted = true;
+        }
+        if (masterMeta.markers && typeof masterMeta.markers === "object") {
+          for (const col of cols) {
+            if (masterMeta.markers[col] === v) {
+              if (prevMarkers[col] === undefined) delete masterMeta.markers[col];
+              else masterMeta.markers[col] = prevMarkers[col];
+              reverted = true;
+            }
+          }
+        }
+        if (reverted) saveMasterMeta();
       }
     }
 
@@ -6197,38 +6303,60 @@
     }
 
     // Muat data master sekali baca (getDocs) agar tidak membebani kuota reads real-time
-    async function fetchMasterCollectionsOnce(fallbackTimer = null) {
-      if (!db || !fb) return;
+    async function fetchMasterCollectionsOnce(fallbackTimer = null, targetCols = null) {
+      if (!db || !fb) return false;
+      const requestedCols = normalizeMasterCols(targetCols);
+      const skippedAny = requestedCols.some(c => masterInFlightCols.has(c));
+      const cols = requestedCols.filter(c => !masterInFlightCols.has(c));
+      if (cols.length === 0) return false;
+      const isFullFetch = !skippedAny && cols.length === MASTER_COLLECTIONS.length;
+      cols.forEach(c => masterInFlightCols.add(c));
       try {
-        const [opsSnap, setupsSnap, tgtSnap] = await Promise.all([
-          fb.getDocs(fb.collection(db, "operators")),
-          fb.getDocs(fb.collection(db, "machine_setups")),
-          fb.getDocs(fb.collection(db, "targets"))
-        ]);
+        const snaps = {};
+        await Promise.all(cols.map(async col => {
+          snaps[col] = await fb.getDocs(fb.collection(db, col));
+        }));
 
         if (fallbackTimer) { clearTimeout(fallbackTimer); addReads("opens", 1); }
-        addReads("master", opsSnap.size + setupsSnap.size + tgtSnap.size);
+        const readCount = cols.reduce((sum, col) => sum + (snaps[col] ? snaps[col].size : 0), 0);
+        addReads("master", readCount);
         state.dbError = "";
 
-        const opsList = [];
-        opsSnap.forEach(d => opsList.push(normalizeOperatorRecord(d.id, d.data())));
-        applyLoadedOperators(opsList);
+        if (snaps.operators) {
+          const opsList = [];
+          snaps.operators.forEach(d => opsList.push(normalizeOperatorRecord(d.id, d.data())));
+          applyLoadedOperators(opsList);
+        }
 
-        const setupsMap = {};
-        setupsSnap.forEach(d => { setupsMap[d.id] = d.data(); });
-        state.machineSetups = setupsMap;
+        if (snaps.machine_setups) {
+          const setupsMap = {};
+          snaps.machine_setups.forEach(d => { setupsMap[d.id] = d.data(); });
+          state.machineSetups = setupsMap;
+        }
 
-        const tgtList = [];
-        tgtSnap.forEach(d => tgtList.push({ id: d.id, ...d.data() }));
-        state.targets = tgtList;
+        if (snaps.targets) {
+          const tgtList = [];
+          snaps.targets.forEach(d => tgtList.push({ id: d.id, ...d.data() }));
+          state.targets = tgtList;
+        }
 
-        masterMeta.fetchedAt = Date.now();
-        saveMasterMeta();
+        if (isFullFetch) {
+          masterMeta.fetchedAt = Date.now();
+          saveMasterMeta();
+        }
         saveLocalBackup();
         if (state.user && !hasAnyOpenModal()) render();
+        return !skippedAny;
       } catch (err) {
-        const okRest = await fetchOperatorsRestFallback();
-        if (!okRest) handleSnapshotError("master", err);
+        if (cols.includes("operators")) {
+          const okRest = await fetchOperatorsRestFallback();
+          if (!okRest) handleSnapshotError("master", err);
+        } else {
+          handleSnapshotError("master", err);
+        }
+        return false;
+      } finally {
+        cols.forEach(c => masterInFlightCols.delete(c));
       }
     }
 
@@ -6248,9 +6376,12 @@
         }, 2 * 60 * 1000);
       } else if (db && fb) {
         if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
-        if (state.user) subscribeWindowedCollections(false);
-        if (hiddenAtTimestamp && !masterCacheFresh()) {
-          fetchMasterCollectionsOnce();
+        if (state.user) {
+          watchMasterMarker();
+          subscribeWindowedCollections(false);
+          if (hiddenAtTimestamp && !masterCacheFresh()) {
+            fetchMasterCollectionsOnce();
+          }
         }
         hiddenAtTimestamp = 0;
       }
