@@ -1056,7 +1056,7 @@
       const matches = findMatchingUsers(val);
       const single = matches.length === 1 ? matches[0] : null;
       state.loginSelectedUser = single;
-      if (matches.length === 0 && String(val || "").trim().length >= 3 && db && fb && Date.now() - lastLoginRefresh > 60 * 1000) {
+      if (matches.length === 0 && String(val || "").trim().length >= 3 && db && fb && Date.now() - lastLoginRefresh > 10 * 60 * 1000) {
         lastLoginRefresh = Date.now();
         refreshOperatorsOnly().then(() => { if (!state.user && state.loginQuery === val) handleLoginNameInput(val); });
       }
@@ -1196,6 +1196,7 @@
     }
 
     function logoutUser() {
+      stopWindowedListeners();
       state.user = null;
       state.loginQuery = "";
       state.loginGroupFilter = "";
@@ -5984,6 +5985,7 @@
         if (!res.ok) return false;
         const json = await res.json();
         const docs = Array.isArray(json.documents) ? json.documents : [];
+        addReads("master", docs.length);
         const list = docs.map(doc => {
           const docId = String(doc.name || "").split("/").pop();
           const fields = doc.fields || {};
@@ -6027,12 +6029,10 @@
       const wk = getWeekPeriodInfo(state.date);
       const weeklyHistory = state.activeTab === "rekap" && state.rekapPeriodMode === "weekly";
       const week = { minDate: wk.startDate, maxDate: wk.endDate };
-      // Setelah laporan satu minggu dimuat, jendela itu dibiarkan aktif selama tanggal masih
-      // di minggu yang sama, jadi bolak-balik tab Jadwal/Laporan tidak membaca ulang.
-      const weekStillActive = activeLogsWindow.minDate === week.minDate && activeLogsWindow.maxDate === week.maxDate;
+      // Pantauan mingguan hanya aktif selama tab Rekap mode Minggu sedang dibuka.
       return {
         sched: { minDate: shiftDateStr(state.date, -1), maxDate: state.date },
-        logs: (weeklyHistory || weekStillActive) ? week : { minDate: state.date, maxDate: state.date }
+        logs: weeklyHistory ? week : { minDate: state.date, maxDate: state.date }
       };
     }
 
@@ -6245,10 +6245,10 @@
         if (hideTimer) clearTimeout(hideTimer);
         hideTimer = setTimeout(() => {
           if (document.hidden) stopWindowedListeners();
-        }, 10 * 60 * 1000);
+        }, 2 * 60 * 1000);
       } else if (db && fb) {
         if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
-        subscribeWindowedCollections(false);
+        if (state.user) subscribeWindowedCollections(false);
         if (hiddenAtTimestamp && !masterCacheFresh()) {
           fetchMasterCollectionsOnce();
         }
