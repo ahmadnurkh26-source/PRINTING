@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="app-version" content="2026-12-24-a" />
+  <meta name="app-version" content="2026-12-26-t3" />
   <title>PRINTING - Manajemen Produksi</title>
   <script>
     // Diagnostik: tampilkan error milik aplikasi di layar (berguna di ponsel tanpa console).
@@ -1361,11 +1361,53 @@
       showToast(`[${chosenDiv}] ${rawName} ditambahkan ke master`, "success");
     }
 
-    function copyPreviousColumnCell() {
+    async function copyPreviousColumnCell() {
       if (!state.cellModal) return;
       const m = state.cellModal;
-      const prevSrc = getPreviousShiftSource(m.date, m.division, m.shift, m.unitId);
-      const prevSc = state.schedules[prevSrc.docId];
+      let prevSrc = getPreviousShiftSource(m.date, m.division, m.shift, m.unitId);
+      let prevSc = state.schedules[prevSrc.docId];
+      if (m.shift === "PAGI" && db && fb && fb.getDoc) {
+        const yestDate = shiftDateStr(m.date, -1);
+        const yParts = yestDate.split("-").map(Number);
+        const isMonday = new Date(yParts[0], yParts[1] - 1, yParts[2]).getDay() === 0;
+        const candidates = isMonday ? [yestDate, shiftDateStr(yestDate, -1)] : [yestDate];
+        let found = false;
+        for (const cDate of candidates) {
+          const docId = getScheduleDocId(cDate, m.division, "MALAM", m.unitId);
+          const label = `MALAM (${formatShortIndoDate(cDate)})`;
+          if (state.schedules[docId]) {
+            prevSrc = { docId, label };
+            prevSc = state.schedules[docId];
+            found = true;
+            break;
+          }
+          try {
+            const snap = await fb.getDoc(fb.doc(db, "schedules", docId));
+            addReads("schedules", 1);
+            if (state.cellModal !== m) return;
+            if (snap.exists()) {
+              prevSc = snap.data();
+              state.schedules[docId] = prevSc;
+              prevSrc = { docId, label };
+              found = true;
+              break;
+            }
+          } catch (err) {
+            console.warn("Gagal memuat jadwal shift malam kemarin:", err);
+            if (state.cellModal !== m) return;
+            break;
+          }
+        }
+        if (!found) {
+          const lastDate = candidates[candidates.length - 1];
+          prevSrc = {
+            docId: getScheduleDocId(lastDate, m.division, "MALAM", m.unitId),
+            label: `MALAM (${formatShortIndoDate(lastDate)})`
+          };
+          prevSc = undefined;
+        }
+      }
+      if (state.cellModal !== m) return;
       if (!prevSc || (!prevSc.item && !prevSc.instruction && !prevSc.note && prevSc.status !== "Setup" && prevSc.status !== "OFF")) {
         showToast(`Kolom ${prevSrc.label} masih kosong`, "error");
         return;
@@ -3849,12 +3891,18 @@
                     <span>Rincian per Hari ${activeWeekDayFilter !== "ALL" ? `(${formatShortIndoDate(activeWeekDayFilter)})` : "(7 Hari)"}</span>
                     <span class="text-[#0095f6]">${state.rekapShowDays || activeWeekDayFilter !== "ALL" ? "▲" : "▼"}</span>
                   </button>
-                  ${activeWeekDayFilter !== "ALL" ? `
-                    <button type="button" onclick="toggleRekapWeekDayFilter('ALL')"
+                  <div class="flex items-center gap-2.5">
+                    ${activeWeekDayFilter !== "ALL" ? `
+                      <button type="button" onclick="toggleRekapWeekDayFilter('ALL')"
+                        class="text-[10px] font-extrabold text-[#0095f6]">
+                        Reset Hari
+                      </button>
+                    ` : ""}
+                    <button type="button" onclick="refreshWeeklyLogs()"
                       class="text-[10px] font-extrabold text-[#0095f6]">
-                      Reset Hari
+                      ↻ ${weeklyLogsLoading ? "Memuat..." : "Segarkan"}
                     </button>
-                  ` : ""}
+                  </div>
                 </div>
                 ${(state.rekapShowDays || activeWeekDayFilter !== "ALL") ? `
                   <div class="grid grid-cols-7 gap-1">
@@ -5915,6 +5963,7 @@
             ${cell("Master", readStats.master)}
           </div>
           <div class="text-[10.5px] text-slate-500">Master: salinan ponsel${masterMeta.fetchedAt ? " (diperbarui " + String(new Date(masterMeta.fetchedAt).getHours()).padStart(2, "0") + ":" + String(new Date(masterMeta.fetchedAt).getMinutes()).padStart(2, "0") + ")" : ""} • penanda perubahan: ${masterMarkerStatus || "menunggu"}</div>
+          <div class="text-[10.5px] text-slate-500">Cache HP: <span class="font-bold ${localCacheStatus === 'aktif' ? 'text-emerald-600' : (localCacheStatus === 'tidak aktif' ? 'text-rose-600' : '')}">${localCacheStatus || "menunggu"}</span></div>
           <div class="text-[10.5px] text-slate-400">Hanya menghitung perangkat ini pada hari ini. Kuota Firestore dihitung dari semua perangkat.</div>
         </div>
       `;
@@ -5923,6 +5972,14 @@
     // --- KONEKSI FIREBASE REAL-TIME (HEMAT KUOTA READS) ---
     let unsubSchedules = null;
     let unsubLogs = null;
+    let localCacheStatus = "";
+    let initFallbackTimer = null;
+    const weeklyLogsCache = new Map();
+    const weeklyLogsInFlight = new Set();
+    const weeklyLogsFailedAt = new Map();
+    const WEEKLY_LOGS_RETRY_MS = 60 * 1000;
+    let weeklyLogsLoading = false;
+    let lastAppliedWeeklyKey = "";
     let activeSchedWindow = { minDate: "", maxDate: "" };
     let activeLogsWindow = { minDate: "", maxDate: "" };
     let hiddenAtTimestamp = 0;
@@ -5950,6 +6007,7 @@
     }
 
     function applyLoadedOperators(rawList) {
+      if (initFallbackTimer) { clearTimeout(initFallbackTimer); initFallbackTimer = null; }
       state.operatorsLoading = false;
       state.operators = mergeWithDefaultSeeds(rawList);
       saveLocalBackup();
@@ -6026,21 +6084,88 @@
       stopMasterMarkerListener();
     }
 
-    // Rentang data yang dibutuhkan (semua peran): jadwal kemarin dan hari ini (besok dimuat saat tanggal digeser);
-    // laporan hanya tanggal yang dilihat, kecuali Rekap mode Minggu sedang dibuka (satu minggu penuh).
+    // Rentang data real-time (semua peran): jadwal 1 hari (state.date) dan laporan harian 1 hari (state.date).
+    // Rekap mingguan memakai getDocs sekali baca + cache memori agar tidak melepas-pasang listener saat pindah tab.
     function getDesiredWindows() {
-      const wk = getWeekPeriodInfo(state.date);
-      const weeklyHistory = state.activeTab === "rekap" && state.rekapPeriodMode === "weekly";
-      const week = { minDate: wk.startDate, maxDate: wk.endDate };
-      // Pantauan mingguan hanya aktif selama tab Rekap mode Minggu sedang dibuka.
       return {
-        sched: { minDate: shiftDateStr(state.date, -1), maxDate: state.date },
-        logs: weeklyHistory ? week : { minDate: state.date, maxDate: state.date }
+        sched: { minDate: state.date, maxDate: state.date },
+        logs: { minDate: state.date, maxDate: state.date }
       };
     }
 
     function sameSyncWindow(a, b) {
       return a.minDate === b.minDate && a.maxDate === b.maxDate;
+    }
+
+    function getWeekCacheKey(wk) {
+      return `${wk.startDate}_${wk.endDate}`;
+    }
+
+    function mergeLogsForRange(minDate, maxDate, newDocs) {
+      const outsideWindow = (state.logs || []).filter(l => l && (l.date < minDate || l.date > maxDate));
+      const merged = [...newDocs, ...outsideWindow];
+      merged.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+      state.logs = merged;
+      saveLocalBackup();
+    }
+
+    function syncDateIntoWeeklyCache(dateStr, dateLogs) {
+      if (!dateStr) return;
+      const wk = getWeekPeriodInfo(dateStr);
+      const key = getWeekCacheKey(wk);
+      if (!weeklyLogsCache.has(key)) return;
+      const others = (weeklyLogsCache.get(key) || []).filter(l => l && l.date !== dateStr);
+      const next = [...dateLogs, ...others];
+      next.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+      weeklyLogsCache.set(key, next);
+    }
+
+    async function ensureWeeklyLogsLoaded(force = false) {
+      if (!db || !fb || !state.user) return false;
+      const wk = getWeekPeriodInfo(state.date);
+      const key = getWeekCacheKey(wk);
+      if (!force && weeklyLogsCache.has(key)) {
+        if (lastAppliedWeeklyKey !== key) {
+          mergeLogsForRange(wk.startDate, wk.endDate, weeklyLogsCache.get(key));
+          lastAppliedWeeklyKey = key;
+        }
+        return true;
+      }
+      if (!force && (Date.now() - (weeklyLogsFailedAt.get(key) || 0)) < WEEKLY_LOGS_RETRY_MS) return false;
+      if (weeklyLogsInFlight.has(key)) return false;
+      weeklyLogsInFlight.add(key);
+      weeklyLogsLoading = true;
+      let ok = false;
+      try {
+        const q = fb.query(
+          fb.collection(db, "logs"),
+          fb.where("date", ">=", wk.startDate),
+          fb.where("date", "<=", wk.endDate)
+        );
+        const snap = await fb.getDocs(q);
+        weeklyLogsFailedAt.delete(key);
+        addReads("logs", Math.max(1, snap.size));
+        const docs = [];
+        snap.forEach(d => docs.push({ id: d.id, ...d.data() }));
+        docs.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+        weeklyLogsCache.set(key, docs);
+        lastAppliedWeeklyKey = key;
+        mergeLogsForRange(wk.startDate, wk.endDate, docs);
+        ok = true;
+      } catch (err) {
+        weeklyLogsFailedAt.set(key, Date.now());
+        handleSnapshotError("logs", err);
+      } finally {
+        weeklyLogsInFlight.delete(key);
+        weeklyLogsLoading = weeklyLogsInFlight.size > 0;
+        if (state.user && !hasAnyOpenModal() && (ok || (state.activeTab === "rekap" && state.rekapPeriodMode === "weekly"))) render();
+      }
+      return ok;
+    }
+
+    async function refreshWeeklyLogs() {
+      const ok = await ensureWeeklyLogsLoaded(true);
+      if (ok) showToast("Rekap mingguan disegarkan dari server", "success");
     }
 
     function subscribeSchedules(win) {
@@ -6090,13 +6215,10 @@
       unsubLogs = fb.onSnapshot(logsQuery, snap => {
         addReads("logs", snapReadCount(snap, firstLogs));
         firstLogs = false;
-        const outsideWindow = (state.logs || []).filter(l => l && (l.date < minDate || l.date > maxDate));
         const insideWindow = [];
         snap.forEach(d => insideWindow.push({ id: d.id, ...d.data() }));
-        const merged = [...insideWindow, ...outsideWindow];
-        merged.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
-        state.logs = merged;
-        saveLocalBackup();
+        mergeLogsForRange(minDate, maxDate, insideWindow);
+        if (minDate === maxDate) syncDateIntoWeeklyCache(minDate, insideWindow);
         if (state.user && !hasAnyOpenModal()) render();
       }, err => handleSnapshotError("logs", err));
     }
@@ -6107,6 +6229,9 @@
       const want = getDesiredWindows();
       if (force || !unsubSchedules || !sameSyncWindow(activeSchedWindow, want.sched)) subscribeSchedules(want.sched);
       if (force || !unsubLogs || !sameSyncWindow(activeLogsWindow, want.logs)) subscribeLogs(want.logs);
+      if (state.activeTab === "rekap" && state.rekapPeriodMode === "weekly") {
+        ensureWeeklyLogsLoaded(false);
+      }
     }
 
     function ensureDateInSyncWindow() {
@@ -6373,7 +6498,7 @@
         if (hideTimer) clearTimeout(hideTimer);
         hideTimer = setTimeout(() => {
           if (document.hidden) stopWindowedListeners();
-        }, 2 * 60 * 1000);
+        }, 15 * 60 * 1000);
       } else if (db && fb) {
         if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
         if (state.user) {
@@ -6388,11 +6513,14 @@
     });
 
     async function initFirebase() {
-      const fallbackTimer = setTimeout(() => {
-        if (state.operatorsLoading) {
+      if (initFallbackTimer) clearTimeout(initFallbackTimer);
+      initFallbackTimer = setTimeout(() => {
+        initFallbackTimer = null;
+        if (state.operatorsLoading && !masterCacheFresh()) {
           fetchOperatorsRestFallback();
         }
-      }, 6000);
+      }, 15000);
+      const fallbackTimer = initFallbackTimer;
 
       try {
         const FB_BASE = "https://www.gstatic.com/firebasejs/10.12.2/";
@@ -6409,6 +6537,7 @@
           doc: fsMod.doc,
           setDoc: fsMod.setDoc,
           deleteDoc: fsMod.deleteDoc,
+          getDoc: fsMod.getDoc,
           getDocs: fsMod.getDocs,
           onSnapshot: fsMod.onSnapshot,
           query: fsMod.query,
@@ -6428,9 +6557,11 @@
           db = fsMod.initializeFirestore(app, {
             localCache: fsMod.persistentLocalCache({ tabManager: fsMod.persistentMultipleTabManager() })
           });
+          localCacheStatus = "aktif";
         } catch (cacheErr) {
           console.warn("Cache offline tidak aktif:", cacheErr);
           db = getFirestore(app);
+          localCacheStatus = "tidak aktif";
         }
         state.dbConnected = true;
         state.dbError = "";
@@ -6440,6 +6571,7 @@
       } catch (err) {
         console.error("Init Firebase gagal:", err);
         clearTimeout(fallbackTimer);
+        if (initFallbackTimer === fallbackTimer) initFallbackTimer = null;
         await fetchOperatorsRestFallback();
       }
     }
@@ -6547,6 +6679,7 @@
     window.deleteTarget = deleteTarget;
     window.executeDeleteTarget = executeDeleteTarget;
     window.refreshMasterData = refreshMasterData;
+    window.refreshWeeklyLogs = refreshWeeklyLogs;
     window.state = state;
 
     // --- PEMBARUAN VERSI OTOMATIS (tanpa memakai kuota Firestore) ---
